@@ -1,0 +1,79 @@
+@font-face { font-family: "Retro"; src: url("VT323-Regular.ttf") format("truetype"); font-display: swap; }
+
+:root {
+  --night: #0d1523;
+  --graphite: #1b2531;
+  --panel: #223040;
+  --line: #3a4a5c;
+  --text: #e9eff5;
+  --mist: #a3b3c4;
+  --silver: #c4d1de;
+  --cyan: #73d9e4;
+  --amethyst: #b8a7da;
+  --crimson: #cf8896;
+  --gold: #e3c27a;
+  --gutter: 16px;
+}
+
+* { box-sizing: border-box; }
+html { -webkit-text-size-adjust: 100%; }
+body {
+  margin: 0; min-height: 100vh; background: var(--night); color: var(--text);
+  font: 18px/1.5 -apple-system, "Segoe UI", system-ui, sans-serif;
+  padding: env(safe-area-inset-top) env(safe-area-inset-right) env(safe-area-inset-bottom) env(safe-area-inset-left);
+}
+
+.top {
+  position: sticky; top: 0; z-index: 2; display: flex; align-items: baseline; justify-content: space-between; gap: 12px;
+  padding: 14px var(--gutter) 10px; background: var(--night); border-bottom: 1px solid var(--line);
+}
+.title { all: unset; cursor: pointer; font: 28px/1 "Retro", monospace; letter-spacing: 1px; color: var(--cyan); }
+.today { color: var(--mist); font-size: 15px; }
+.today::first-letter { text-transform: uppercase; }
+
+main { max-width: 760px; margin: 0 auto; padding: 18px var(--gutter) 48px; outline: none; }
+h1, h2 { font-family: "Retro", monospace; font-weight: normal; letter-spacing: .5px; line-height: 1.1; }
+h1 { font-size: 34px; margin: 6px 0 12px; }
+h2 { font-size: 26px; margin: 28px 0 10px; color: var(--silver); }
+p { margin: 0 0 12px; }
+.muted { color: var(--mist); font-size: 16px; }
+.small { font-size: 15px; }
+
+.card { background: var(--graphite); border: 1px solid var(--line); border-radius: 10px; padding: 14px 16px; margin: 0 0 12px; }
+.card h3 { margin: 0 0 4px; font-size: 19px; }
+.note { border-left: 4px solid var(--amethyst); background: var(--graphite); padding: 10px 14px; border-radius: 0 8px 8px 0; margin: 0 0 14px; }
+.note.warn { border-color: var(--gold); }
+.note.bad { border-color: var(--crimson); }
+.note.good { border-color: var(--cyan); }
+
+button.action, a.action {
+  display: block; width: 100%; min-height: 52px; margin: 0 0 10px; padding: 12px 16px; text-align: left;
+  font: inherit; color: var(--text); background: var(--panel); border: 1px solid var(--line); border-radius: 10px; cursor: pointer;
+  text-decoration: none; -webkit-tap-highlight-color: transparent;
+}
+button.action:active { transform: translateY(1px); }
+button.primary { background: #1f4a55; border-color: var(--cyan); }
+button.quiet { background: transparent; color: var(--mist); width: auto; display: inline-block; min-height: 44px; }
+button.action:disabled { opacity: .45; cursor: default; }
+.row { display: flex; flex-wrap: wrap; gap: 8px; }
+
+.formula-name { color: var(--cyan); }
+.reference { background: #fff; border-radius: 8px; padding: 8px; margin: 6px 0 8px; text-align: center; }
+.reference img { max-width: 100%; height: auto; }
+.expression { font-family: "Cambria Math", "STIX Two Math", "Times New Roman", serif; font-size: 22px; margin: 4px 0 10px; }
+.guide { white-space: pre-line; font-size: 16px; color: var(--silver); }
+
+textarea {
+  width: 100%; min-height: 150px; padding: 12px; font: 20px/1.4 "Cambria Math", "STIX Two Math", serif;
+  color: var(--text); background: var(--graphite); border: 1px solid var(--line); border-radius: 10px; margin: 0 0 12px;
+}
+label.check { display: flex; gap: 12px; align-items: center; min-height: 48px; margin: 0 0 12px; }
+label.check input { width: 26px; height: 26px; accent-color: var(--cyan); flex: none; }
+select { width: 100%; min-height: 48px; font: inherit; color: var(--text); background: var(--graphite); border: 1px solid var(--line); border-radius: 10px; padding: 0 12px; margin: 0 0 14px; }
+
+.chips { display: flex; flex-wrap: wrap; gap: 8px; margin: 0 0 16px; }
+.chip { min-height: 44px; padding: 8px 14px; font: inherit; font-size: 16px; color: var(--silver); background: var(--graphite); border: 1px solid var(--line); border-radius: 22px; cursor: pointer; }
+.chip[aria-pressed="true"] { background: #4a3b63; border-color: var(--amethyst); color: var(--text); }
+
+.tag { display: inline-block; font-size: 13px; padding: 1px 8px; border-radius: 10px; border: 1px solid var(--line); color: var(--mist); margin-right: 6px; }
+.error-box { color: var(--crimson); min-height: 1em; margin: 0 0 10px; }

@@ -1,0 +1,4 @@
+# Nunca publicar datos de estudio ni de progreso: viajan solo por Google Drive.
+*.json
+!manifest.webmanifest
+_prueba*
