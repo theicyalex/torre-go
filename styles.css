@@ -78,6 +78,8 @@ select { width: 100%; min-height: 48px; font: inherit; color: var(--text); backg
 .ink-tools { display: flex; flex-wrap: wrap; gap: 8px; margin: 0 0 8px; }
 .ink-tools .chip { -webkit-user-select: none; user-select: none; touch-action: manipulation; }
 .ink-tools .chip:disabled { opacity: .45; cursor: default; }
+.swatch { display: inline-block; width: 14px; height: 14px; margin-right: 8px; border-radius: 50%; border: 2px solid #fff; background: #14202e; vertical-align: -2px; }
+.swatch.second { background: #b02a45; }
 canvas.ink {
   display: block; width: 100%; margin: 0 0 14px; background: #fff; border-radius: 8px; cursor: crosshair;
   touch-action: pan-y pinch-zoom; -webkit-user-select: none; user-select: none; -webkit-touch-callout: none; -webkit-tap-highlight-color: transparent;

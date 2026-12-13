@@ -130,13 +130,16 @@ Variables y unidades: ${esc(d.Variables)}${d.Notes ? '\n' + esc(d.Notes) : ''}</
 // ---------- Lienzo para el Apple Pencil ----------
 // Tinta = { H: alto, S: [trazo] }, y cada trazo = [x, y, presión, x, y, presión…]. El ancho siempre son INK_W unidades,
 // así el dibujo encaja igual con el iPad en vertical o en horizontal. Vive en el borrador y se borra al valorar la Runa.
+// Tinta normal y carmesí de la Torre, oscurecido para leerse sobre blanco. Un trazo en carmesí lleva color = 1.
+const INK_COLORS = ['#14202e', '#b02a45'];
 const INK_HOLD = 600; // milisegundos con el lápiz quieto para convertir el trazo en una recta
 const INK_LAG = 6; // lo máximo que el trazo se queda por detrás del lápiz
 const INK_STEADY = .28; // estabilización: 1 = sin filtro; cuanto más bajo, más firme y con más retraso
 const INK_W = 720, INK_H = 420, INK_MORE = 240;
 const hasInk = ink => !!ink && ink.S.length > 0;
 const inkPad = () => `<div class="ink-tools" role="toolbar" aria-label="Herramientas del lienzo">
-    <button type="button" class="chip" id="ink-pen" aria-pressed="true">Lápiz</button>
+    <button type="button" class="chip" id="ink-pen" aria-pressed="true"><i class="swatch"></i>Lápiz</button>
+    <button type="button" class="chip" id="ink-second" aria-pressed="false"><i class="swatch second"></i>Carmesí</button>
     <button type="button" class="chip" id="ink-eraser" aria-pressed="false">Goma</button>
     <button type="button" class="chip" id="ink-undo">Deshacer</button>
     <button type="button" class="chip" id="ink-clear">Borrar todo</button>
@@ -172,8 +175,8 @@ function inkPaint(canvas, strokes, height) {
   canvas.width = Math.round(width * dpr); canvas.height = Math.round(height * scale * dpr);
   const ctx = canvas.getContext('2d');
   ctx.setTransform(scale * dpr, 0, 0, scale * dpr, 0, 0);
-  ctx.lineCap = ctx.lineJoin = 'round'; ctx.strokeStyle = '#14202e';
-  for (const s of strokes) { if (s.length === 3) { inkDot(ctx, s, 1.4 + 1.6 * s[2]); continue; } for (let i = 0; i < s.length; i += 3) inkSegment(ctx, s, i); inkTail(ctx, s); }
+  ctx.lineCap = ctx.lineJoin = 'round'; ctx.strokeStyle = INK_COLORS[0];
+  for (const s of strokes) { ctx.strokeStyle = INK_COLORS[s.color || 0]; if (s.length === 3) { inkDot(ctx, s, 1.4 + 1.6 * s[2]); continue; } for (let i = 0; i < s.length; i += 3) inkSegment(ctx, s, i); inkTail(ctx, s); }
   return ctx;
 }
 function inkWatch(canvas, paint) {
@@ -202,12 +205,12 @@ function inkEdit(draft, changed) {
   const canvas = view.querySelector('#ink'), tool = id => view.querySelector('#ink-' + id);
   const ink = draft.Ink || (draft.Ink = { H: INK_H, S: [] });
   const past = [];
-  let ctx, erasing = false, active = null, stroke = null, before = null, rubbed = null, raw = null, penAt = 0;
+  let ctx, color = 0, erasing = false, active = null, stroke = null, before = null, rubbed = null, raw = null, penAt = 0;
   let holdAt = null, holdTimer, freehand = null;
   const paint = () => { ctx = inkPaint(canvas, ink.S, ink.H) || ctx; };
   const sync = () => {
     tool('undo').disabled = !past.length && !ink.S.length; tool('clear').disabled = !ink.S.length;
-    tool('pen').setAttribute('aria-pressed', !erasing); tool('eraser').setAttribute('aria-pressed', erasing);
+    tool('pen').setAttribute('aria-pressed', !erasing && !color); tool('second').setAttribute('aria-pressed', !erasing && !!color); tool('eraser').setAttribute('aria-pressed', erasing);
     changed();
   };
   const commit = () => { sync(); return save(); };
@@ -219,7 +222,7 @@ function inkEdit(draft, changed) {
   const lineTo = (x, y) => {
     const p = freehand[2 + 3 * Math.floor(freehand.length / 6)];
     stroke = [freehand[0], freehand[1], p, x, y, p]; raw.x = x; raw.y = y;
-    paint(); inkSegment(ctx, stroke, 0); inkSegment(ctx, stroke, 3); inkTail(ctx, stroke);
+    paint(); ctx.strokeStyle = INK_COLORS[color]; inkSegment(ctx, stroke, 0); inkSegment(ctx, stroke, 3); inkTail(ctx, stroke);
   };
   const straighten = () => {
     if (!stroke || freehand || stroke.length < 6) return;
@@ -256,7 +259,7 @@ function inkEdit(draft, changed) {
   // Escriben el lápiz (y el ratón, en el PC). El dedo y la palma no pintan: el dedo desplaza la página.
   canvas.addEventListener('pointerdown', ev => {
     if (ev.pointerType === 'touch' || ev.button !== 0 || active !== null) return;
-    ev.preventDefault(); active = ev.pointerId; penAt = Date.now(); before = ink.S; rubbed = raw = holdAt = freehand = null; stroke = erasing ? null : [];
+    ev.preventDefault(); active = ev.pointerId; penAt = Date.now(); before = ink.S; rubbed = raw = holdAt = freehand = null; stroke = erasing ? null : []; ctx.strokeStyle = INK_COLORS[color];
     try { canvas.setPointerCapture(ev.pointerId); } catch { /* sin captura también se puede escribir */ }
     put(ev);
   });
@@ -272,7 +275,9 @@ function inkEdit(draft, changed) {
     active = null; penAt = Date.now(); clearTimeout(holdTimer);
     if (stroke && stroke.length) {
       if (!freehand && stroke.length > 3) stroke.push(raw.x, raw.y, stroke[stroke.length - 1]);
-      ink.S = ink.S.concat([inkTap(stroke)]); paint();
+      const done = inkTap(stroke);
+      if (color) { done.color = color; if (freehand) freehand.color = color; }
+      ink.S = ink.S.concat([done]); paint();
     }
     stroke = null;
     if (ink.S !== before) { past.push(before); if (freehand) past.push(before.concat([freehand])); await commit(); }
@@ -287,7 +292,8 @@ function inkEdit(draft, changed) {
   canvas.addEventListener('contextmenu', ev => ev.preventDefault());
 
   const click = (id, fn) => tool(id).addEventListener('click', guard(fn));
-  click('pen', () => { erasing = false; sync(); });
+  click('pen', () => { erasing = false; color = 0; sync(); });
+  click('second', () => { erasing = false; color = 1; sync(); });
   click('eraser', () => { erasing = true; sync(); });
   const undo = () => { if (!past.length && !ink.S.length) return; ink.S = past.length ? past.pop() : ink.S.slice(0, -1); paint(); return commit(); };
   click('undo', undo);
