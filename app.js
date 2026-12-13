@@ -350,6 +350,7 @@ const problemReady = p => !problemSent(p.Id) && (problemOpen(p.Id) || p.Kind !==
 const clockText = ms => { const s = Math.floor(ms / 1000), h = Math.floor(s / 3600); return (h ? h + ':' + pad(Math.floor(s / 60) % 60) : Math.floor(s / 60)) + ':' + pad(s % 60); };
 function badge(p) {
   if (p.Kind === 'ECO') return `<span class="badge echo">ECO · repaso ${Math.min(3, p.Step + 1)}/3</span>`;
+  if (p.Kind === 'ADICIONAL') return '<span class="badge extra">ADICIONAL</span>';
   return p.Kind === 'REPETIR' ? '<span class="badge repeat">POR REPETIR</span>' : '<span class="badge new">PRIMERA VEZ</span>';
 }
 const shortTopic = p => p.TopicName.split(' · ')[0];   // «Física 3»
@@ -359,13 +360,15 @@ function problemsHome(handlers) {
   const list = problems().filter(problemReady); let html = '<h2>Problemas</h2>';
   const open = list.filter(p => problemOpen(p.Id)), echoes = list.filter(p => p.Kind === 'ECO' && !problemOpen(p.Id));
   open.concat(echoes).forEach((p, i) => { html += problemButton('now-' + i, p, true); handlers['now-' + i] = () => problem(p); });
-  const topics = [...new Set(list.filter(p => p.Kind !== 'ECO').map(p => p.Topic))];
+  const extras = list.filter(p => p.Kind === 'ADICIONAL' && !problemOpen(p.Id)), basic = p => p.Kind === 'NUEVO' || p.Kind === 'REPETIR';
+  const topics = [...new Set(list.filter(basic).map(p => p.Topic))];
   topics.forEach((t, i) => {
-    const mine = list.filter(p => p.Topic === t && p.Kind !== 'ECO'), first = mine.filter(p => p.Kind === 'NUEVO' && p.Ready !== false).length, again = mine.filter(p => p.Kind === 'REPETIR').length, wait = mine.length - first - again;
+    const mine = list.filter(p => p.Topic === t && basic(p)), first = mine.filter(p => p.Kind === 'NUEVO' && p.Ready !== false).length, again = mine.filter(p => p.Kind === 'REPETIR').length, wait = mine.length - first - again;
     html += button('topic-' + i, mine[0].TopicName + ' · ' + [first ? first + ' por primera vez' : '', again ? again + ' por repetir' : '', wait ? wait + ' tras sus retos' : ''].filter(Boolean).join(' · '));
     handlers['topic-' + i] = () => problemTopic(t);
   });
-  if (!list.length) html += '<p class="muted">No te queda ningún problema básico por hacer.</p>';
+  if (extras.length) { html += button('extra', 'Problemas adicionales mezclados · ' + extras.length); handlers.extra = () => problem(extras[0]); }
+  if (!list.length) html += '<p class="muted">No te queda ningún problema por hacer.</p>';
   const later = problems().filter(p => p.Kind === 'ECO' && !problemSent(p.Id) && !problemReady(p)).sort((a, b) => a.NextDate.localeCompare(b.NextDate));
   if (later.length) html += `<p class="muted small">Próximos repasos de Ecos: ${later.slice(0, 4).map(p => esc(shortTopic(p) + ', ' + p.Label) + ' (' + (p.NextDate <= today() ? 'pendiente; hoy descansas' : esc(longDay(p.NextDate))) + ')').join('; ')}${later.length > 4 ? ' y ' + (later.length - 4) + ' más' : ''}.</p>`;
   return html;
@@ -418,7 +421,7 @@ function problemIntro(p, work) {
   show(html, {
     start: async () => { work.StartedAt = new Date().toISOString(); state.drafts['problem:' + p.Id] = true; await Promise.all([saveWork(work), save()]); problemSolve(p, work, true); },
     peek: async () => { work.Revealed = true; state.drafts['problem:' + p.Id] = true; await Promise.all([saveWork(work), save()]); problemFix(p, work); },
-    back: () => problemTopic(p.Topic)
+    back: () => p.Kind === 'ADICIONAL' ? home() : problemTopic(p.Topic)
   });
 }
 const sheetTabs = (work, add) => `<div class="ink-tools sheets">${work.Sheets.map((s, i) => `<button type="button" class="chip" data-sheet="${i}" aria-pressed="${i === work.Cur}">Hoja ${i + 1}</button>`).join('')}${add && work.Sheets.length < MAX_SHEETS ? '<button type="button" class="chip" id="sheet-add">Añadir hoja</button>' : ''}</div>`;
@@ -498,10 +501,11 @@ async function finishProblem(p, work, rating, cause) {
   state.events.push({ Id: id, Type: 'PROBLEM', At: new Date().toISOString(), StartedAt: work.StartedAt, Problem: p.Id, Topic: p.Topic, Rating: rating, Cause: cause, Kind: work.Kind, Step: work.Step, Seconds: seconds });
   delete state.drafts['problem:' + p.Id]; await save(); await db.del('p:' + p.Id);
   const name = { CORRECTA: 'Correcta', PARCIAL: 'Parcial', INCORRECTA: 'Incorrecta', VISTA: 'Solución vista', INTENTADO: 'Intentado' }[rating];
-  const more = problems().some(x => x.Topic === p.Topic && problemReady(x));
+  const extra = work.Kind === 'ADICIONAL' && problems().find(x => x.Kind === 'ADICIONAL' && problemReady(x));
+  const more = work.Kind === 'ADICIONAL' ? !!extra : problems().some(x => x.Topic === p.Topic && x.Kind !== 'ADICIONAL' && problemReady(x));
   show(`<h1>Problema registrado</h1><div class="note ${rating === 'CORRECTA' || rating === 'INTENTADO' ? 'good' : 'bad'}">${esc(p.Label)} · ${name}${seconds ? ' · ' + clockText(seconds * 1000) : ''}</div>
     <p class="muted">Cuando pases tus intentos al PC, la Torre lo apuntará en la Sala de problemas y lo añadirá a tu cuaderno en PDF.</p>`
-    + (more ? button('next', 'Otro problema de ' + shortTopic(p), 'primary') : '') + button('home', 'Volver a Hoy', more ? '' : 'primary'), { next: () => problemTopic(p.Topic), home });
+    + (more ? button('next', extra ? 'Otro problema adicional' : 'Otro problema de ' + shortTopic(p), 'primary') : '') + button('home', 'Volver a Hoy', more ? '' : 'primary'), { next: () => extra ? problem(extra) : problemTopic(p.Topic), home });
 }
 
 // ---------- Retos de test (Torre 0.10.119) ----------
