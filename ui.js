@@ -15,9 +15,19 @@ const uiPlan = () => state.snap && state.snap.Plan;
 const uiDay = date => uiPlan() && uiPlan().Days.find(d => d.Date === date);
 function uiTaskDone(t) {
   const local = state.events.filter(e => e.Type === 'PLAN' && e.Day === t.Plan && e.Key === t.Id).slice(-1)[0];
-  return local ? local.Response === 'DONE' : t.Done;
+  return local ? local.Response === 'DONE' : t.Done || uiJustDone(t);
 }
-const uiPendingMark = t => state.events.some(e => e.Type === 'PLAN' && e.Day === t.Plan && e.Key === t.Id);
+// Terminada aquí y aún sin sincronizar: la Torre del PC la marcará con estas mismas reglas. Un test hecho una vez marca una sola tarea.
+function uiJustDone(t) {
+  const item = t.Item || '', reto = item.match(/^S:RETO:([A-Z]+-\d+):(A\d+)$/), ended = key => state.events.some(e => e.Type === 'FIN' && e.Key === key && isoDay(new Date(e.At)) === today());
+  if (item.startsWith('L:') && !item.endsWith(':lectura') && ended(item)) {
+    const day = uiDay(today()), first = day && day.Tasks.find(x => x.Item === item && !x.Done);
+    return first ? first.Plan === t.Plan && first.Id === t.Id : true;
+  }
+  if (reto) { const mine = retos().filter(r => r.Kind === 'NUEVO' && r.Topic === 'AEMET2026-' + reto[1] && r.Apartado === reto[2]); return mine.length > 0 && mine.every(retoSent); }
+  return t.Kind === 'TRANSFER' && ended('TRANSFER');
+}
+const uiPendingMark = t => !t.Done && uiJustDone(t) || state.events.some(e => e.Type === 'PLAN' && e.Day === t.Plan && e.Key === t.Id);
 const uiTaskIcon = t => t.Kind === 'ORACLE' ? 'play' : t.Kind === 'RUNES' ? 'rune' : t.Kind === 'REVIEW' ? 'seal' : (t.Item || '').startsWith('L:') ? 'folder' : 'notebook';
 const uiMeta = t => [t.Block, t.Start, t.Minutes ? t.Minutes + ' min previstos' : '', t.Section === 'PENDIENTE' ? 'De un día anterior' : t.Section === 'ADELANTADO' ? 'Adelantada' : ''].filter(Boolean).map(esc).join(' · ');
 function uiTaskRow(t, id) {
@@ -113,6 +123,7 @@ function planTask(t, date = today()) {
   } else if (law || item === 'L:reto') {
     const unit = law ? Number(law[1]) : LEG_RETO, before = !!(law && law[2]), list = law ? legTest(unit, before) : legReto();
     if (list.length) actions.push(['open', 'Abrir el test de Legislación', () => legStart(unit, before, t.Title, list)]);
+    else html += '<p class="muted">' + (law ? 'No hay preguntas de estos artículos.' : 'No te queda ninguna pregunta por hoy: las que aciertas vuelven dentro de unos días.') + '</p>';
   } else if (t.Kind === 'RUNES') actions.push(['open', 'Abrir las Runas', () => practice('Runas')]);
   else if (t.Kind === 'REVIEW') actions.push(['open', 'Abrir los repasos', () => practice('Repasos')]);
   else if (t.Kind === 'TRANSFER') actions.push(['open', 'Abrir el taller', () => reto(() => retos().filter(r => r.Kind === 'TALLER' && retoReady(r)))]);
@@ -120,11 +131,20 @@ function planTask(t, date = today()) {
     const topic = t.Topics.find(x => problems().some(p => p.Topic === x));
     actions.push(['open', 'Abrir los problemas', () => topic ? problemTopic(topic) : practice('Problemas')]);
   }
+  // Cuestionario de un tema con estudio propio: sus preguntas son los retos del tema.
+  else if (t.Kind === 'MISSION' || t.Kind === 'ENTRY' && /pregunta/i.test(t.Title)) {
+    const next = () => retos().filter(r => t.Topics.includes(r.Topic) && r.Kind === 'NUEVO' && retoReady(r));
+    if (next().length) actions.push(['open', 'Abrir los retos del tema', () => reto(next)]);
+  } else if (t.Kind === 'ENTRY') {
+    const topic = t.Topics.find(x => problems().some(p => p.Topic === x && problemReady(p)));
+    if (/problema/i.test(t.Title)) actions.push(['open', 'Abrir los problemas', () => topic ? problemTopic(topic) : practice('Problemas')]);
+    else actions.push(['open', /runa/i.test(t.Title) ? 'Abrir las Runas' : /eco/i.test(t.Title) ? 'Abrir los repasos' : 'Abrir Práctica', () => practice(/runa/i.test(t.Title) ? 'Runas' : '')]);
+  }
   const topic = t.Topics.find(x => shelves().some(s => s.Topic === x));
   if (topic) actions.push(['materials', 'Consultar los materiales del tema', () => shelf(topic)]);
   if (t.Url && /^https:\/\/(?:www\.)?tecadoposiciones\.com(?:\/|$)/i.test(t.Url)) html += `<a class="action" target="_blank" rel="noopener" href="${esc(t.Url)}">Abrir en TECAD</a>`;
   for (const [id, label, fn] of actions) { html += button(id, label, id === 'open' ? 'primary' : ''); handlers[id] = fn; }
-  if (!actions.length && t.Kind !== 'ORACLE') html += '<p class="muted">Puedes realizar esta tarea con tus materiales o en la Torre del PC.</p>';
+  if (!actions.length && t.Kind !== 'ORACLE' && item !== 'L:reto') html += '<p class="muted">Puedes realizar esta tarea con tus materiales o en la Torre del PC.</p>';
   html += '<h2>Cumplimiento del plan</h2><p class="muted small">Esta marca registra que has hecho la tarea. No cambia el dominio del tema ni los sellos. La práctica se confirma con sus intentos al sincronizar.</p>'
     + button('mark-task', done ? 'Desmarcar tarea' : 'Ya he hecho esta tarea', done ? '' : 'primary');
   handlers['mark-task'] = async () => {

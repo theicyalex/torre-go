@@ -122,6 +122,8 @@ function show(html, handlers) {
   document.body.classList.remove('working', 'wide', 'dashboard');
   uiNav();
   view.replaceChildren(el(html));
+  // Con un lienzo delante, la barra de abajo queda bajo la mano: se quita para que un roce no te saque de la pantalla.
+  document.body.classList.toggle('writing', !!view.querySelector('#ink'));
   for (const [id, fn] of Object.entries(handlers || {})) { const node = view.querySelector('#' + id); if (node) node.addEventListener('click', guard(fn)); }
   window.scrollTo(0, 0); view.focus({ preventScroll: true });
 }
@@ -541,7 +543,7 @@ function reto(next) {
   studying(r.Kind === 'ECO' ? 'REPASO' : 'RETO');
   let pick = null;
   const workshop = r.Kind === 'TALLER';
-  const html = `<h1>${workshop ? 'Taller de transferencia' : badge(r) + esc(shortTopic(r))}</h1><p class="muted">${workshop ? 'Reconoce tú qué herramienta necesitas' : esc(r.Kind === 'ECO' ? r.Label : r.Title + ' · ' + r.Label)}${r.Exam && !workshop ? ' · ' + esc(r.Exam) : ''} · ${left.length === 1 ? 'el último' : 'quedan ' + left.length}</p>`
+  const html = `<h1>${workshop ? 'Taller de transferencia' : badge(r) + esc(shortTopic(r))}</h1><p class="muted">${workshop ? 'Reconoce tú qué herramienta necesitas' : esc(r.Kind === 'ECO' ? r.Label : r.Title + ' · ' + r.Label)}${r.Exam && !workshop && r.Exam !== r.Label ? ' · ' + esc(r.Exam) : ''} · ${left.length === 1 ? 'el último' : 'quedan ' + left.length}</p>`
     + crops(r.Image, 'Pregunta') + `<div class="choices" role="radiogroup" aria-label="Respuesta">${r.Choices.map((c, i) => `<button type="button" class="chip choice" role="radio" aria-checked="false" data-choice="${i}">${esc(c)}</button>`).join('')}</div>`
     + '<p class="error-box" id="problem"></p>' + button('check', 'COMPROBAR', 'primary')
     + '<p class="muted small">Para operar, si lo necesitas. No se guarda.</p>' + inkPad() + button('back', 'Volver a Hoy', 'quiet');

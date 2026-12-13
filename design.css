@@ -34,3 +34,8 @@ body.working #main-nav{display:none}body.working main{padding-bottom:32px}
 .header-sync{flex:none;min-height:44px;padding:8px 14px;border:2px solid var(--cyan);background:transparent;color:var(--cyan);font:inherit;font-size:14px;cursor:pointer;box-shadow:3px 3px 0 #070d16}.top .today{margin-left:auto}@media(max-width:900px){.top .today{display:none}.header-sync{margin-left:auto}}
 
 body.dashboard .top .today{display:none}
+
+/* Al escribir: sin barra de navegación bajo la mano, opciones de test legibles y barra del cronómetro del color del fondo. */
+body.writing #main-nav{display:none}body.writing main{padding-bottom:48px}
+.choice{font-size:20px}.choices.long .choice{font-size:17px}
+.workbar{background:#080f1b}canvas.ink{border-radius:0}
