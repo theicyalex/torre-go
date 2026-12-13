@@ -113,4 +113,11 @@ summary { min-height: 44px; padding: 8px 0; cursor: pointer; }
 .choices { display: flex; flex-wrap: wrap; gap: 12px; margin: 14px 0 6px; }
 .choice { min-width: 92px; min-height: 56px; font-size: 22px; }
 .choice[aria-checked="true"] { background: #1f4a55; border-color: var(--cyan); color: var(--text); }
+.choices.long { flex-direction: column; }
+.choices.long .choice { text-align: left; font-size: 18px; border-radius: 12px; }
+.note.law { white-space: pre-line; font-size: 19px; }
+.chip.item { min-width: 44px; padding: 8px 10px; }
+.chip.item.full { border-color: var(--cyan); color: var(--cyan); }
+.chip.item[aria-pressed="true"] { color: var(--text); }
+input.number { width: 140px; min-height: 52px; padding: 0 14px; font: inherit; font-size: 22px; color: var(--text); background: var(--graphite); border: 1px solid var(--line); border-radius: 10px; margin: 0 0 12px; }
 .error-box { color: var(--crimson); min-height: 1em; margin: 0 0 10px; }

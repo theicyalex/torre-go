@@ -296,7 +296,7 @@ function inkEdit(draft, changed, opt = {}) {
       if (color) { done.color = color; if (freehand) freehand.color = color; }
       ink.S = ink.S.concat([done]); still = null;
       // Solo falta rematar lo último: repintar la hoja entera en cada trazo la haría más lenta cuanto más escribes.
-      ctx.strokeStyle = INK_COLORS[color]; if (done.length === 3) inkDot(ctx, done, 1.4 + 1.6 * done[2]); else if (!freehand) inkTail(ctx, done);
+      ctx.strokeStyle = INK_COLORS[color]; if (done.length === 3) inkDot(ctx, done, 1.4 + 1.6 * done[2]); else if (!freehand) { inkSegment(ctx, done, done.length - 3); inkTail(ctx, done); }
     }
     stroke = null;
     if (ink.S !== before) { past.push(before); if (freehand) past.push(before.concat([freehand])); await commit(); }
@@ -490,9 +490,10 @@ function problemCause(p, work, rating) {
   list.forEach((c, i) => { html += button('cause-' + i, c.Name); handlers['cause-' + i] = () => finishProblem(p, work, rating, c.Code); });
   show(html + button('none', 'Prefiero no indicar la causa', 'quiet') + ' ' + button('back', 'Volver a la corrección', 'quiet'), handlers);
 }
+const plainSheet = s => ({ W: s.W, H: s.H, S: s.S.map(t => ({ C: t.color || 0, P: Array.from(t) })) });
 async function finishProblem(p, work, rating, cause) {
   const id = uid(), seconds = rating === 'VISTA' ? 0 : Math.round(work.Ms / 1000);
-  const ink = work.Sheets.filter(hasInk).map(s => ({ W: s.W, H: s.H, S: s.S.map(t => ({ C: t.color || 0, P: Array.from(t) })) }));
+  const ink = work.Sheets.filter(hasInk).map(plainSheet);
   await db.set('e:' + id, ink);   // primero lo escrito: si algo falla después, no se pierde
   state.events.push({ Id: id, Type: 'PROBLEM', At: new Date().toISOString(), StartedAt: work.StartedAt, Problem: p.Id, Topic: p.Topic, Rating: rating, Cause: cause, Kind: work.Kind, Step: work.Step, Seconds: seconds });
   delete state.drafts['problem:' + p.Id]; await save(); await db.del('p:' + p.Id);
@@ -505,19 +506,22 @@ async function finishProblem(p, work, rating, cause) {
 
 // ---------- Retos de test (Torre 0.10.119) ----------
 const retos = () => (state.snap && state.snap.Retos) || [];
-const retoSent = r => state.events.some(e => e.Type === 'RETO' && e.Question === r.Question && (e.EchoId || null) === (r.EchoId || null));
+const retoSent = r => state.events.some(e => e.Type === 'RETO' && (e.Kind === 'TALLER') === (r.Kind === 'TALLER') && e.Question === r.Question && (e.EchoId || null) === (r.EchoId || null));
 const retoReady = r => !retoSent(r) && (r.Kind !== 'ECO' || echoDue(r));
 const retoGroup = r => r.Topic + '|' + (r.Apartado || '');
 function retosHome(handlers) {
-  const list = retos().filter(retoReady), echoes = list.filter(r => r.Kind === 'ECO'), fresh = list.filter(r => r.Kind !== 'ECO');
-  let html = '<h2>Retos de test</h2>';
+  const list = retos().filter(retoReady), echoes = list.filter(r => r.Kind === 'ECO'), fresh = list.filter(r => r.Kind === 'NUEVO'), workshop = list.filter(r => r.Kind === 'TALLER');
+  let html = '<h2>Retos de test</h2>', later = '';
   if (echoes.length) { html += `<button type="button" class="action" id="reto-echo"><span class="badge echo">ECO</span>${echoes.length === 1 ? '1 pregunta que toca repasar' : echoes.length + ' preguntas que toca repasar'}</button>`; handlers['reto-echo'] = () => reto(() => retos().filter(r => r.Kind === 'ECO' && retoReady(r))); }
   [...new Set(fresh.map(retoGroup))].forEach((g, i) => {
     const mine = fresh.filter(r => retoGroup(r) === g);
-    html += button('reto-' + i, shortTopic(mine[0]) + ' · ' + mine[0].Title + ' · ' + (mine.length === 1 ? '1 reto' : mine.length + ' retos'));
-    handlers['reto-' + i] = () => { const next = () => retos().filter(r => retoGroup(r) === g && r.Kind !== 'ECO' && retoReady(r)); return mine[0].Read || state.events.some(e => e.Type === 'RETO' && retoGroup(e) === g) ? reto(next) : retoIntro(mine[0], mine.length, next); };
+    const line = button('reto-' + i, shortTopic(mine[0]) + ' · ' + mine[0].Title + ' · ' + (mine.length === 1 ? '1 reto' : mine.length + ' retos'));
+    if (mine[0].Open === false) later += line; else html += line;
+    handlers['reto-' + i] = () => { const next = () => retos().filter(r => retoGroup(r) === g && r.Kind === 'NUEVO' && retoReady(r)); return mine[0].Read || state.events.some(e => e.Type === 'RETO' && e.Kind === 'NUEVO' && retoGroup(e) === g) ? reto(next) : retoIntro(mine[0], mine.length, next); };
   });
-  if (!list.length) html += '<p class="muted">No te queda ningún reto abierto.</p>';
+  if (workshop.length) { html += button('taller', 'Taller de transferencia · ' + workshop.length + ' preguntas mezcladas, sin decir el tema'); handlers.taller = () => reto(() => retos().filter(r => r.Kind === 'TALLER' && retoReady(r))); }
+  if (later) html += '<details><summary class="muted small">Apartados siguientes · se abren al cerrar el anterior, pero puedes adelantarlos</summary>' + later + '</details>';
+  if (!list.length) html += '<p class="muted">No te queda ningún reto.</p>';
   return html;
 }
 function retoIntro(r, count, next) {
@@ -528,14 +532,15 @@ function retoIntro(r, count, next) {
 function reto(next) {
   const left = next(), r = left[0]; if (!r) return home();
   let pick = null;
-  const html = `<h1>${badge(r)}${esc(shortTopic(r))}</h1><p class="muted">${esc(r.Kind === 'ECO' ? r.Label : r.Title + ' · ' + r.Label)}${r.Exam ? ' · ' + esc(r.Exam) : ''} · ${left.length === 1 ? 'el último' : 'quedan ' + left.length}</p>`
+  const workshop = r.Kind === 'TALLER';
+  const html = `<h1>${workshop ? 'Taller de transferencia' : badge(r) + esc(shortTopic(r))}</h1><p class="muted">${workshop ? 'Reconoce tú qué herramienta necesitas' : esc(r.Kind === 'ECO' ? r.Label : r.Title + ' · ' + r.Label)}${r.Exam && !workshop ? ' · ' + esc(r.Exam) : ''} · ${left.length === 1 ? 'el último' : 'quedan ' + left.length}</p>`
     + crops(r.Image, 'Pregunta') + `<div class="choices" role="radiogroup" aria-label="Respuesta">${r.Choices.map((c, i) => `<button type="button" class="chip choice" role="radio" aria-checked="false" data-choice="${i}">${esc(c)}</button>`).join('')}</div>`
     + '<p class="error-box" id="problem"></p>' + button('check', 'COMPROBAR', 'primary')
     + '<p class="muted small">Para operar, si lo necesitas. No se guarda.</p>' + inkPad() + button('back', 'Volver a Hoy', 'quiet');
   show(html, {
     check: async () => {
       if (pick === null) { view.querySelector('#problem').textContent = 'Elige una opción.'; return; }
-      const event = { Id: uid(), Type: 'RETO', At: new Date().toISOString(), Topic: r.Topic, Apartado: r.Apartado || null, Question: r.Question, Kind: r.Kind, EchoId: r.EchoId || null, Response: r.Choices[pick], Cause: null };
+      const event = { Id: uid(), Type: 'RETO', At: new Date().toISOString(), Topic: r.Topic, Apartado: r.Apartado || null, Question: r.Question, Kind: r.Kind, EchoId: r.EchoId || null, Mission: r.Mission || null, Response: r.Choices[pick], Cause: null };
       state.events.push(event); await save(); retoResult(r, event, next);
     },
     back: home
@@ -547,7 +552,7 @@ function reto(next) {
 }
 function retoResult(r, event, next) {
   const ok = event.Response === r.Answer, causes = (state.snap && state.snap.Causes) || [], more = next().length;
-  let html = `<h1>${ok ? 'Respuesta correcta' : 'Respuesta incorrecta'}</h1><div class="note ${ok ? 'good' : 'bad'}">${ok ? 'La correcta es ' + esc(r.Answer) + '.' : 'Has elegido ' + esc(event.Response) + ' La correcta es ' + esc(r.Answer)}</div>` + crops(r.Image, 'Pregunta')
+  let html = `<h1>${ok ? 'Respuesta correcta' : 'Respuesta incorrecta'}</h1><div class="note ${ok ? 'good' : 'bad'}">${ok ? 'La correcta es ' + esc(r.Answer) + '.' : 'Has elegido ' + esc(event.Response) + ' La correcta es ' + esc(r.Answer)}</div>` + (r.Kind === 'TALLER' ? `<p class="muted">Venía de ${esc(shortTopic(r))} · ${esc(r.Title || '')}</p>` : '') + crops(r.Image, 'Pregunta')
     + (r.Solution.length ? '<h2>Solución</h2>' + crops(r.Solution, 'Solución') : '');
   if (!ok) html += '<h2>¿Por qué la has fallado?</h2><p class="muted">Es opcional. La causa ajusta su Eco.</p><div class="chips" id="causes">' + causes.map(c => `<button type="button" class="chip" aria-pressed="${event.Cause === c.Code}" data-cause="${esc(c.Code)}">${esc(c.Name)}</button>`).join('') + '</div>';
   html += more ? button('next', 'SIGUIENTE', 'primary') + button('home', 'Volver a Hoy', 'quiet') : button('home', 'HECHO · volver a Hoy', 'primary');
@@ -557,6 +562,164 @@ function retoResult(r, event, next) {
     event.Cause = event.Cause === b.dataset.cause ? null : b.dataset.cause; await save();
     view.querySelectorAll('[data-cause]').forEach(x => x.setAttribute('aria-pressed', x.dataset.cause === event.Cause));
   })));
+}
+
+// ---------- Legislación (Torre 0.10.121) ----------
+// Reto acumulativo de lo ya leído y tests antes y después de leer, con las reglas del PC. Antes de leer, un fallo no dice cuál era la buena.
+const LEG_RETO = 98, LEG_ALL = 99;
+const leg = () => (state.snap && state.snap.Leg) || { Items: [], Read: [], Units: [], Tasks: [] };
+const legItem = id => leg().Items.find(i => i.Id === id);
+const legLocal = id => state.events.filter(e => e.Type === 'LEG' && e.Question === id).pop();
+const legLast = i => { const e = legLocal(i.Id); return e ? e.Response === i.Answer : i.Last; };
+function legReto() {
+  const read = new Set(leg().Read.concat(state.events.filter(e => e.Type === 'LEG' && !e.Before && e.Unit < LEG_RETO).map(e => e.Unit)));
+  const rank = i => { const last = legLast(i); return last === false ? 0 : last === true ? 2 : 1; };
+  return leg().Items.filter(i => read.has(i.Unit) && !legLocal(i.Id) && (!i.NextDate || i.NextDate <= today())).sort((a, b) => rank(a) - rank(b));
+}
+function legTest(unit, before) {
+  if (unit === LEG_ALL) return leg().Items.slice();
+  const rank = i => { const last = legLast(i); return last === false ? 1 : last === true ? 2 : 0; };
+  return leg().Items.filter(i => i.Unit === unit).sort((a, b) => rank(a) - rank(b)).slice(0, before ? 10 : 15);
+}
+const legPhase = s => s.Unit === LEG_RETO ? 'Reto acumulativo' : s.Unit === LEG_ALL ? 'Test completo' : s.Before ? 'Antes de leer' : 'Después de leer';
+const legDoneToday = (unit, before) => { const d = state.drafts['leg-done']; return !!d && d.Day === today() && d.List.includes(unit + '|' + before); };
+function legHome(handlers) {
+  let html = '<h2>Legislación</h2>', n = 0; const open = state.drafts.leg;
+  const add = (text, fn, primary) => { const id = 'leg-' + n++; html += button(id, text, primary ? 'primary' : ''); handlers[id] = fn; };
+  if (open) add(`SEGUIR · ${legPhase(open)} · pregunta ${open.Index + 1} de ${open.Ids.length}`, () => legQuestion(), true);
+  const reto = legReto(); if (reto.length) add(`Reto acumulativo · ${reto.length === 1 ? '1 pregunta' : reto.length + ' preguntas'} de lo que ya has leído`, () => legStart(LEG_RETO, false, 'Reto acumulativo · lo que ya has leído', reto));
+  for (const t of leg().Tasks.filter(t => t.Date === today() && t.Unit !== LEG_RETO && !legDoneToday(t.Unit, t.Before))) {
+    const list = legTest(t.Unit, t.Before); if (list.length) add(`Hoy · ${t.Title.replace(/^Legislación · /, '')} · ${list.length} preguntas`, () => legStart(t.Unit, t.Before, t.Title.replace(/^Legislación · /, ''), list));
+  }
+  if (!n) html += '<p class="muted">Hoy no te toca ninguna pregunta.</p>';
+  html += '<details><summary class="muted small">Elegir los artículos</summary>';
+  leg().Units.forEach((name, unit) => {
+    const total = leg().Items.filter(i => i.Unit === unit).length; if (!total) return;
+    html += `<p class="muted small">${esc(name)} · ${total === 1 ? '1 pregunta' : total + ' preguntas'}</p><div class="row">`;
+    for (const before of [true, false]) { const id = 'leg-' + n++; html += `<button type="button" class="chip" id="${id}">${before ? 'Antes de leer' : 'Después de leer'}</button>`; handlers[id] = () => legStart(unit, before, name, legTest(unit, before)); }
+    html += '</div>';
+  });
+  return html + '</details>';
+}
+async function legStart(unit, before, title, list) {
+  if (state.drafts.leg && !confirm('Tienes otro test de Legislación a medias. Lo respondido se conserva. ¿Empezar este?')) return;
+  state.drafts.leg = { Unit: unit, Before: before, Title: title, Ids: list.map(i => i.Id), Index: 0, Wrong: [] }; await save(); legQuestion();
+}
+const legBody = i => i.Extra ? `<div class="note law">${esc(i.Text)}</div>` : crops(i.Image, 'Pregunta');
+function legQuestion() {
+  const s = state.drafts.leg; if (!s) return home();
+  while (s.Index < s.Ids.length && !legItem(s.Ids[s.Index])) s.Index++;
+  if (s.Index >= s.Ids.length) return legEnd();
+  const i = legItem(s.Ids[s.Index]); let pick = null;
+  show(`<h1>Legislación</h1><p class="muted">${esc(legPhase(s))} · ${esc(s.Title)} · ${s.Index + 1} de ${s.Ids.length}</p><p class="muted small">${esc(i.Label)}</p>` + legBody(i)
+    + `<div class="choices ${i.Extra ? 'long' : ''}" role="radiogroup" aria-label="Respuesta">${'abcd'.slice(0, i.Options).split('').map((c, k) => `<button type="button" class="chip choice" role="radio" aria-checked="false" data-choice="${c}">${c})${i.Extra ? ' ' + esc(i.Choices[k]) : ''}</button>`).join('')}</div><p class="error-box" id="problem"></p>`
+    + button('check', 'COMPROBAR', 'primary') + button('back', 'Dejarlo para luego', 'quiet'), {
+    check: async () => {
+      if (!pick) { view.querySelector('#problem').textContent = 'Elige una opción.'; return; }
+      state.events.push({ Id: uid(), Type: 'LEG', At: new Date().toISOString(), Question: i.Id, Unit: s.Unit, Before: s.Before, Response: pick });
+      if (pick !== i.Answer) s.Wrong.push(i.Id); s.Index++; await save(); legResult(s, i, pick);
+    }, back: home });
+  wireChoices(v => { pick = v; });
+}
+function wireChoices(fn) {
+  view.querySelectorAll('[data-choice]').forEach(b => b.addEventListener('click', () => { view.querySelectorAll('[data-choice]').forEach(x => x.setAttribute('aria-checked', x === b)); const box = view.querySelector('#problem'); if (box) box.textContent = ''; fn(b.dataset.choice); }));
+}
+function legResult(s, i, pick) {
+  const ok = pick === i.Answer, text = c => c + ')' + (i.Extra ? ' ' + i.Choices['abcd'.indexOf(c)] : '');
+  const line = ok ? 'La correcta es ' + text(i.Answer) : s.Before ? 'Has elegido ' + text(pick) : 'Has elegido ' + text(pick) + ' La correcta es ' + text(i.Answer);
+  const where = ok ? 'Está en ' + i.Article + '.' : s.Before ? 'No te digo cuál es: búscalo al leer en ' + i.Article + '.' : 'Búscalo en el texto (' + i.Article + '), márcalo y entiende por qué has fallado.';
+  show(`<h1>${ok ? 'Respuesta correcta' : 'Respuesta incorrecta'}</h1><div class="note ${ok ? 'good' : 'bad'}">${esc(line)}</div><p>${esc(where)}</p>` + legBody(i) + button('next', s.Index < s.Ids.length ? 'SIGUIENTE' : 'VER EL RESULTADO', 'primary') + button('home', 'Dejarlo para luego', 'quiet'), { next: legQuestion, home });
+}
+async function legEnd() {
+  const s = state.drafts.leg, wrong = s.Wrong.map(legItem).filter(Boolean), done = state.drafts['leg-done'];
+  state.drafts['leg-done'] = { Day: today(), List: (done && done.Day === today() ? done.List : []).concat(s.Unit + '|' + s.Before) }; delete state.drafts.leg; await save();
+  show(`<h1>${esc(legPhase(s))} · hecho</h1><p>${esc(s.Title)}</p><div class="note ${wrong.length ? '' : 'good'}">${s.Ids.length - wrong.length} de ${s.Ids.length} correctas</div>`
+    + (wrong.length ? `<h2>${s.Before ? 'Al leer, fíjate en' : 'Busca cada fallo en el texto'}</h2><ul>${wrong.map(i => `<li>${esc(i.Article)} · ${esc(i.Label)}${s.Before ? '' : ' · correcta: ' + esc(i.Answer)}</li>`).join('')}</ul>` : '')
+    + '<p class="muted small">Si es una tarea del plan, márcala como hecha en la Torre.</p>' + button('home', 'Volver a Hoy', 'primary'), { home });
+}
+
+// ---------- Repaso antes del sello ----------
+const repasos = () => ((state.snap && state.snap.Repasos) || []).filter(r => !state.events.some(e => e.Type === 'REPASO' && e.Topic === r.Topic));
+function repaso(r, index = 0, right = 0) {
+  if (index >= r.Items.length) return repasoEnd(r, right);
+  const q = r.Items[index]; let pick = null;
+  show(`<h1>Repaso antes del sello</h1><p class="muted">${esc(shortTopic(r))} · ${index + 1} de ${r.Items.length} · Sin releer: contesta de memoria. No abre Ecos.</p>` + crops(q.Image, 'Pregunta')
+    + `<div class="choices" role="radiogroup" aria-label="Respuesta">${q.Choices.map(c => `<button type="button" class="chip choice" role="radio" aria-checked="false" data-choice="${esc(c)}">${esc(c)}</button>`).join('')}</div><p class="error-box" id="problem"></p>` + button('check', 'COMPROBAR', 'primary') + button('back', 'Dejarlo para luego · no cuenta', 'quiet'), {
+    check: () => {
+      if (!pick) { view.querySelector('#problem').textContent = 'Elige una opción.'; return; }
+      const ok = pick === q.Answer;
+      show(`<h1>${ok ? 'Respuesta correcta' : 'Respuesta incorrecta'}</h1><div class="note ${ok ? 'good' : 'bad'}">${ok ? 'La correcta es ' + esc(q.Answer) : 'Has elegido ' + esc(pick) + ' La correcta es ' + esc(q.Answer)}</div>` + (ok ? '' : `<p>Es del ${esc((q.Title || '').replace(/^A/, 'a'))}. Repásalo antes del sello.</p>` + crops(q.Solution, 'Solución')) + button('next', index + 1 < r.Items.length ? 'SIGUIENTE' : 'TERMINAR EL REPASO', 'primary'), { next: () => repaso(r, index + 1, right + (ok ? 1 : 0)) });
+    }, back: home });
+  wireChoices(v => { pick = v; });
+}
+async function repasoEnd(r, right) {
+  state.events.push({ Id: uid(), Type: 'REPASO', At: new Date().toISOString(), Topic: r.Topic, Right: right, Total: r.Items.length }); await save();
+  show(`<h1>Repaso hecho</h1><div class="note ${right === r.Items.length ? 'good' : ''}">${right} de ${r.Items.length} retos recordados</div><p>Ahora, la hoja de Runas del tema, si tiene. El sello, mañana o pasado.</p>` + button('home', 'Volver a Hoy', 'primary'), { home });
+}
+
+// ---------- Sello del tema ----------
+// El examen llega sin respuestas. Se entrega aquí y se corrige en la Torre del PC; entregarlo no da ninguna nota.
+const seals = () => ((state.snap && state.snap.Seals) || []).filter(x => !state.events.some(e => e.Type === 'SEAL' && e.Topic === x.Topic));
+const sealKey = x => 'sello-' + x.Topic + '-' + x.Reserve;
+const sealItems = x => x.Tests.map(t => ({ ...t, Test: true })).concat(x.Problems);
+function sealHome(handlers) {
+  const waiting = state.events.filter(e => e.Type === 'SEAL'); let html = '';
+  repasos().forEach((r, i) => { html += button('repaso-' + i, 'Repaso antes del sello · ' + shortTopic(r) + ' · ' + r.Items.length + ' retos ya acertados'); handlers['repaso-' + i] = () => repaso(r); });
+  seals().forEach((x, i) => { html += button('seal-' + i, (state.drafts[sealKey(x)] ? 'CONTINUAR EL SELLO · ' : 'SELLO · ') + x.TopicName, 'primary'); handlers['seal-' + i] = () => seal(x); });
+  if (waiting.length) html += '<p class="muted">Tienes un sello entregado. Cuando llegue a la Torre del PC, se podrá corregir.</p>';
+  return html ? '<h2>Sello</h2>' + html : '';
+}
+async function seal(x) {
+  const work = await db.get('p:' + sealKey(x)); if (work && state.drafts[sealKey(x)]) return sealItem(x, work);
+  const n = x.Problems.length, when = !x.ReviewAt ? 'Todavía no has hecho el repaso de este tema. Lo mejor es hacerlo uno o dos días antes.' : x.ReviewAt === today() ? 'Has hecho el repaso hoy: mejor deja el sello para mañana, y así compruebas lo que de verdad se queda.' : '';
+  show(`<h1>Sello del tema</h1><p>${esc(x.TopicName)}</p>` + (when ? `<div class="note warn">${when}</div>` : '')
+    + `<p>${x.Platform ? 'Primero haz el ' + esc(x.PlatformName) + ' en la plataforma, completo y de una vez. Aquí resuelves ' + (n === 1 ? 'el problema' : 'los ' + n + ' problemas') + ' y, al entregar, apuntas tu porcentaje.' : x.Tests.length + ' preguntas de test y ' + n + ' problemas.'} Sin pistas ni soluciones.</p>
+    <p class="muted">${x.Platform ? 'El test vale 4 puntos' : 'Test: 4 puntos; cada fallo resta un tercio y en blanco vale 0'}. ${n === 1 ? 'Problema' : 'Problemas'}: 6 puntos, por planteamiento, desarrollo y resultado. Se aprueba con ${String(x.Pass).replace('.', ',')}. La nota la pone la corrección en la Torre.</p>`
+    + (x.Platform && x.PlatformUrl ? `<a class="action" href="${esc(x.PlatformUrl)}" target="_blank" rel="noopener">Abrir el test en la plataforma</a>` : '') + button('start', 'EMPEZAR EL SELLO', 'primary') + button('back', 'Volver a Hoy', 'quiet'), {
+    start: async () => {
+      const fresh = { Id: sealKey(x), Ms: 0, StartedAt: new Date().toISOString(), Answers: {}, Ink: {}, At: 0, Cur: 0 };
+      state.drafts[sealKey(x)] = true; await Promise.all([saveWork(fresh), save()]); sealItem(x, fresh, true);
+    }, back: home });
+}
+function sealItem(x, work, run) {
+  const items = sealItems(x), q = items[work.At], running = run || clock.work === work, shown = work.Panel !== '';
+  const ink = work.Ink[q.Id] || (work.Ink[q.Id] = [newSheet()]); work.Sheets = ink; if (work.Cur >= ink.length) work.Cur = 0;
+  const paint = () => { const c = view.querySelector('#clock'); if (c) c.textContent = clockText(clockMs(work)); };
+  const full = i => i.Test ? !!work.Answers[i.Id] : (work.Ink[i.Id] || []).some(hasInk);
+  const html = `<div class="workbar"><div class="ink-tools"><span class="clock" id="clock"></span><button type="button" class="chip" id="pause">${running ? 'Pausa' : 'CONTINUAR'}</button>
+      <button type="button" class="chip" data-panel="statement" aria-pressed="${shown}">${q.Test ? 'Pregunta' : 'Enunciado'}</button></div>
+    <div class="ink-tools">${items.map((i, k) => `<button type="button" class="chip item ${full(i) ? 'full' : ''}" data-item="${k}" aria-pressed="${k === work.At}">${i.Test ? k + 1 : 'P' + (k + 1 - x.Tests.length)}</button>`).join('')}</div>
+    ${inkTools('problem')}<div class="panel" id="statement" ${shown ? '' : 'hidden'}>${crops(q.Image, 'Enunciado')}</div></div>`
+    + (running ? '' : '<div class="note">En pausa. Pulsa «CONTINUAR» para seguir.</div>') + `<div class="${running ? '' : 'paused'}">`
+    + (q.Test ? `<div class="choices" role="radiogroup" aria-label="Respuesta">${q.Choices.map(c => `<button type="button" class="chip choice" role="radio" aria-checked="${work.Answers[q.Id] === c}" data-choice="${esc(c)}">${esc(c)}</button>`).join('')}<button type="button" class="chip choice" role="radio" aria-checked="${!work.Answers[q.Id]}" data-choice="">En blanco</button></div><p class="muted small">Para operar. Esto no se entrega.</p>` : `<p><strong>Se pide:</strong> ${esc(q.Ask)}${q.Unit ? ' (' + esc(q.Unit) + ')' : ''}</p>`)
+    + sheetTabs(work, true) + inkCanvas + '</div><div class="row">' + (work.At ? button('prev', 'Anterior', 'quiet') : '') + (work.At + 1 < items.length ? button('next', 'Siguiente', 'quiet') : '') + '</div>'
+    + button('deliver', 'TERMINAR Y ENTREGAR', work.At + 1 === items.length ? 'primary' : '') + button('leave', 'Guardar y salir', 'quiet');
+  const again = () => sealItem(x, work), go = k => async () => { work.At = k; work.Cur = 0; await saveWork(work); again(); window.scrollTo(0, 0); };
+  showWork(html, {
+    pause: async () => { if (clock.work === work) clockStop(); else await Promise.resolve(clockStart(work, paint)); await saveWork(work); again(); },
+    prev: go(work.At - 1), next: go(work.At + 1), deliver: async () => { clockStop(); await saveWork(work); sealDeliver(x, work); }, leave: async () => { clockStop(); await saveWork(work); home(); }
+  });
+  if (running) clockStart(work, paint);
+  onLeave = () => { if (clock.work === work) { clockStop(); saveWork(work); } };
+  onHide = () => { if (clock.work === work) { clockStop(); saveWork(work); again(); } };
+  paint(); wirePanels(work); wireSheets(work, again);
+  view.querySelectorAll('[data-item]').forEach(b => b.addEventListener('click', guard(go(Number(b.dataset.item)))));
+  wireChoices(guard(async v => { if (v) work.Answers[q.Id] = v; else delete work.Answers[q.Id]; view.querySelector(`[data-item="${work.At}"]`).classList.toggle('full', !!v); await saveWork(work); }));
+  inkEdit({ Ink: work.Sheets[work.Cur] }, () => {}, { save: () => saveWork(work) });
+}
+function sealDeliver(x, work) {
+  const blank = x.Tests.filter(t => !work.Answers[t.Id]).length, empty = x.Problems.filter(p => !(work.Ink[p.Id] || []).some(hasInk)).length;
+  show(`<h1>Entregar el sello</h1><p>${esc(x.TopicName)} · ${clockText(work.Ms)}</p>` + (blank || empty ? `<div class="note warn">${[blank ? (blank === 1 ? '1 pregunta en blanco' : blank + ' preguntas en blanco') : '', empty ? (empty === 1 ? '1 problema sin nada escrito' : empty + ' problemas sin nada escrito') : ''].filter(Boolean).join(' y ')}.</div>` : '<div class="note good">Lo tienes todo contestado.</div>')
+    + (x.Platform ? '<p><label for="percent">Porcentaje que te ha dado la plataforma</label></p><input type="text" inputmode="decimal" id="percent" class="number">' : '') + '<p class="muted">Después de entregar no podrás cambiar nada.</p><p class="error-box" id="problem"></p>' + button('send', 'ENTREGAR', 'primary') + button('back', 'Volver al sello', 'quiet'), {
+    send: async () => {
+      let percent = 0;
+      if (x.Platform) { const raw = view.querySelector('#percent').value.trim().replace(',', '.').replace('%', ''); percent = Number(raw); if (!raw || !(percent >= 0 && percent <= 100)) { view.querySelector('#problem').textContent = 'Escribe el porcentaje, de 0 a 100.'; return; } }
+      const id = uid(), sheets = x.Problems.map(p => ({ Id: p.Id, Sheets: (work.Ink[p.Id] || []).filter(hasInk).map(plainSheet) }));
+      await db.set('e:' + id, sheets);
+      state.events.push({ Id: id, Type: 'SEAL', At: new Date().toISOString(), StartedAt: work.StartedAt, Topic: x.Topic, Reserve: x.Reserve, Seconds: Math.round(work.Ms / 1000), Answers: { ...work.Answers }, Percent: percent });
+      delete state.drafts[sealKey(x)]; await save(); await db.del('p:' + sealKey(x));
+      show('<h1>Sello entregado</h1><div class="note good">Queda guardado, pendiente de corregir. Al llegar a la Torre del PC se crea un PDF con todo, y la corrección le pone nota.</div>' + button('home', 'Volver a Hoy', 'primary'), { home });
+    }, back: () => sealItem(x, work) });
 }
 
 // ---------- Sincronización automática con Drive ----------
@@ -598,6 +761,11 @@ async function drive(path, options = {}) {
 async function driveCreate(name, parent, content) {
   if (content === null) return (await drive('drive/v3/files?fields=id', { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ name, mimeType: 'application/vnd.google-apps.folder' }) })).json();
   const mark = 'torre' + uid(), meta = JSON.stringify({ name, parents: [parent], mimeType: 'application/json' });
+  if (content.length > 4500000) {   // un sello entero a mano puede pasar de los 5 MB de la subida sencilla
+    const start = await drive('upload/drive/v3/files?uploadType=resumable&fields=id', { method: 'POST', headers: { 'Content-Type': 'application/json; charset=UTF-8' }, body: meta });
+    const put = await fetch(start.headers.get('Location'), { method: 'PUT', headers: { 'Content-Type': 'application/json' }, body: content });
+    if (!put.ok) throw new Error('Drive no ha aceptado el archivo (' + put.status + ').'); return put.json();
+  }
   return (await drive('upload/drive/v3/files?uploadType=multipart&fields=id', { method: 'POST', headers: { 'Content-Type': 'multipart/related; boundary=' + mark },
     body: `--${mark}\r\nContent-Type: application/json; charset=UTF-8\r\n\r\n${meta}\r\n--${mark}\r\nContent-Type: application/json\r\n\r\n${content}\r\n--${mark}--` })).json();
 }
@@ -692,8 +860,10 @@ function home() {
     html += '</details>';
   }
 
+  if (s.Leg && s.Leg.Items.length) html += legHome(handlers2);
   if (s.Retos && s.Retos.length) html += retosHome(handlers2);
   if (s.Problems && s.Problems.length) html += problemsHome(handlers2);
+  html += sealHome(handlers2);
 
   if (!isRest(today())) html += '<h2>Estudiar</h2>' + button('catalog', 'Elegir fórmula · estudio libre');
 
@@ -902,9 +1072,9 @@ async function loadState(text, auto) {
     const res = receipts.get(e.Id);
     const sheetName = e.Type === 'SHEET' && (snap.Sheets || []).find(x => x.Topic === e.Topic);
     const problemName = e.Type === 'PROBLEM' && ((state.snap && state.snap.Problems) || []).concat(snap.Problems || []).find(x => x.Id === e.Problem);
-    if (res && res !== APPLIED) state.notices.push({ what: (e.Type === 'RETO' ? 'Reto de test de ' + (((snap.Retos || []).concat((state.snap && state.snap.Retos) || []).find(x => x.Question === e.Question) || {}).TopicName || 'un tema') : e.Type === 'PROBLEM' ? 'Problema ' + (problemName ? problemName.TopicName + ', ' + problemName.Label : e.Problem) : e.Type === 'SHEET' ? 'Hoja de Runas de ' + (sheetName ? sheetName.Name : e.Topic) : (e.Type === 'START' ? 'Empezar ' : 'Repaso de ') + (names.get(e.Key) || e.Key)) + ' (' + new Date(e.At).toLocaleString('es-ES', { dateStyle: 'short', timeStyle: 'short' }) + ')', reason: res });
+    if (res && res !== APPLIED) state.notices.push({ what: (e.Type === 'LEG' ? 'Pregunta de Legislación' : e.Type === 'SEAL' ? 'Sello de ' + e.Topic.replace('AEMET2026-', '') + ' (lo escrito está en el PDF)' : e.Type === 'REPASO' ? 'Repaso antes del sello' : e.Type === 'RETO' ? 'Reto de test de ' + (((snap.Retos || []).concat((state.snap && state.snap.Retos) || []).find(x => x.Question === e.Question) || {}).TopicName || 'un tema') : e.Type === 'PROBLEM' ? 'Problema ' + (problemName ? problemName.TopicName + ', ' + problemName.Label : e.Problem) : e.Type === 'SHEET' ? 'Hoja de Runas de ' + (sheetName ? sheetName.Name : e.Topic) : (e.Type === 'START' ? 'Empezar ' : 'Repaso de ') + (names.get(e.Key) || e.Key)) + ' (' + new Date(e.At).toLocaleString('es-ES', { dateStyle: 'short', timeStyle: 'short' }) + ')', reason: res });
   }
-  const gone = state.events.filter(e => receipts.has(e.Id) && e.Type === 'PROBLEM');
+  const gone = state.events.filter(e => receipts.has(e.Id) && (e.Type === 'PROBLEM' || e.Type === 'SEAL'));
   state.events = state.events.filter(e => !receipts.has(e.Id));
   state.snap = snap;
   await db.set('snap', snap); await save();
@@ -912,7 +1082,10 @@ async function loadState(text, auto) {
   home();
 }
 
-async function fullEvent({ Exported, ...e }) { return e.Type === 'PROBLEM' ? { ...e, Sheets: (await db.get('e:' + e.Id)) || [] } : e; }
+async function fullEvent({ Exported, ...e }) {
+  if (e.Type === 'PROBLEM') return { ...e, Sheets: (await db.get('e:' + e.Id)) || [] };
+  return e.Type === 'SEAL' ? { ...e, SealSheets: (await db.get('e:' + e.Id)) || [] } : e;
+}
 async function exportEvents() {
   if (!state.events.length) return;
   // Lo escrito en los problemas se guarda aparte y se añade aquí.
