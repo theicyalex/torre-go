@@ -441,6 +441,7 @@ function wirePanels(work) {
 }
 
 function problemSolve(p, work, run) {
+  studying(work.Kind === 'ECO' ? 'REPASO' : 'PROBLEMA');
   const running = run || clock.work === work;
   const paint = () => { const c = view.querySelector('#clock'); if (!c) return; const ms = clockMs(work); c.textContent = clockText(ms); c.classList.toggle('over', ms > p.Minutes * 60000); };
   const shown = work.Panel !== '';
@@ -472,6 +473,7 @@ function problemSolve(p, work, run) {
 }
 
 function problemFix(p, work) {
+  studying(work.Kind === 'ECO' ? 'REPASO' : 'PROBLEMA');
   const panel = work.Panel === undefined ? 'solution' : work.Panel, chip = (id, text) => `<button type="button" class="chip" data-panel="${id}" aria-pressed="${panel === id}">${text}</button>`;
   const written = work.Declared && work.Sheets.some(hasInk);
   const html = `<div class="workbar"><div class="ink-tools">${work.Ms ? `<span class="clock">${clockText(work.Ms)}</span>` : ''}${chip('solution', 'Solución')}${chip('statement', 'Enunciado')}
@@ -535,6 +537,7 @@ function retoIntro(r, count, next) {
 // next: los que quedan por hacer del grupo; se vuelve a calcular después de cada respuesta.
 function reto(next) {
   const left = next(), r = left[0]; if (!r) return home();
+  studying(r.Kind === 'ECO' ? 'REPASO' : 'RETO');
   let pick = null;
   const workshop = r.Kind === 'TALLER';
   const html = `<h1>${workshop ? 'Taller de transferencia' : badge(r) + esc(shortTopic(r))}</h1><p class="muted">${workshop ? 'Reconoce tú qué herramienta necesitas' : esc(r.Kind === 'ECO' ? r.Label : r.Title + ' · ' + r.Label)}${r.Exam && !workshop ? ' · ' + esc(r.Exam) : ''} · ${left.length === 1 ? 'el último' : 'quedan ' + left.length}</p>`
@@ -545,7 +548,7 @@ function reto(next) {
     check: async () => {
       if (pick === null) { view.querySelector('#problem').textContent = 'Elige una opción.'; return; }
       const event = { Id: uid(), Type: 'RETO', At: new Date().toISOString(), Topic: r.Topic, Apartado: r.Apartado || null, Question: r.Question, Kind: r.Kind, EchoId: r.EchoId || null, Mission: r.Mission || null, Response: r.Choices[pick], Cause: null };
-      state.events.push(event); await save(); retoResult(r, event, next);
+      state.events.push(event); if (workshop && left.length === 1) finished('TRANSFER'); await save(); retoResult(r, event, next);
     },
     back: home
   });
@@ -614,6 +617,7 @@ function legQuestion() {
   const s = state.drafts.leg; if (!s) return home();
   while (s.Index < s.Ids.length && !legItem(s.Ids[s.Index])) s.Index++;
   if (s.Index >= s.Ids.length) return legEnd();
+  studying('LEG');
   const i = legItem(s.Ids[s.Index]); let pick = null;
   show(`<h1>Legislación</h1><p class="muted">${esc(legPhase(s))} · ${esc(s.Title)} · ${s.Index + 1} de ${s.Ids.length}</p><p class="muted small">${esc(i.Label)}</p>` + legBody(i)
     + `<div class="choices ${i.Extra ? 'long' : ''}" role="radiogroup" aria-label="Respuesta">${'abcd'.slice(0, i.Options).split('').map((c, k) => `<button type="button" class="chip choice" role="radio" aria-checked="false" data-choice="${c}">${c})${i.Extra ? ' ' + esc(i.Choices[k]) : ''}</button>`).join('')}</div><p class="error-box" id="problem"></p>`
@@ -636,16 +640,18 @@ function legResult(s, i, pick) {
 }
 async function legEnd() {
   const s = state.drafts.leg, wrong = s.Wrong.map(legItem).filter(Boolean), done = state.drafts['leg-done'];
-  state.drafts['leg-done'] = { Day: today(), List: (done && done.Day === today() ? done.List : []).concat(s.Unit + '|' + s.Before) }; delete state.drafts.leg; await save();
+  state.drafts['leg-done'] = { Day: today(), List: (done && done.Day === today() ? done.List : []).concat(s.Unit + '|' + s.Before) }; delete state.drafts.leg;
+  finished(s.Unit === LEG_RETO ? 'L:reto' : s.Unit === LEG_ALL ? 'L:completo' : 'L:' + s.Unit + (s.Before ? ':antes' : '')); await save();
   show(`<h1>${esc(legPhase(s))} · hecho</h1><p>${esc(s.Title)}</p><div class="note ${wrong.length ? '' : 'good'}">${s.Ids.length - wrong.length} de ${s.Ids.length} correctas</div>`
     + (wrong.length ? `<h2>${s.Before ? 'Al leer, fíjate en' : 'Busca cada fallo en el texto'}</h2><ul>${wrong.map(i => `<li>${esc(i.Article)} · ${esc(i.Label)}${s.Before ? '' : ' · correcta: ' + esc(i.Answer)}</li>`).join('')}</ul>` : '')
-    + '<p class="muted small">Si es una tarea del plan, márcala como hecha en la Torre.</p>' + button('home', 'Volver a Hoy', 'primary'), { home });
+    + `<p class="muted small">${state.snap && state.snap.Study ? 'Si es una tarea del plan, la Torre la marcará como hecha al sincronizar.' : 'Si es una tarea del plan, márcala como hecha en la Torre.'}</p>` + button('home', 'Volver a Hoy', 'primary'), { home });
 }
 
 // ---------- Repaso antes del sello ----------
 const repasos = () => ((state.snap && state.snap.Repasos) || []).filter(r => !state.events.some(e => e.Type === 'REPASO' && e.Topic === r.Topic));
 function repaso(r, index = 0, right = 0) {
   if (index >= r.Items.length) return repasoEnd(r, right);
+  studying('REPASO');
   const q = r.Items[index]; let pick = null;
   show(`<h1>Repaso antes del sello</h1><p class="muted">${esc(shortTopic(r))} · ${index + 1} de ${r.Items.length} · Sin releer: contesta de memoria. No abre Ecos.</p>` + crops(q.Image, 'Pregunta')
     + `<div class="choices" role="radiogroup" aria-label="Respuesta">${q.Choices.map(c => `<button type="button" class="chip choice" role="radio" aria-checked="false" data-choice="${esc(c)}">${esc(c)}</button>`).join('')}</div><p class="error-box" id="problem"></p>` + button('check', 'COMPROBAR', 'primary') + button('back', 'Dejarlo para luego · no cuenta', 'quiet'), {
@@ -659,6 +665,77 @@ function repaso(r, index = 0, right = 0) {
 async function repasoEnd(r, right) {
   state.events.push({ Id: uid(), Type: 'REPASO', At: new Date().toISOString(), Topic: r.Topic, Right: right, Total: r.Items.length }); await save();
   show(`<h1>Repaso hecho</h1><div class="note ${right === r.Items.length ? 'good' : ''}">${right} de ${r.Items.length} retos recordados</div><p>Ahora, la hoja de Runas del tema, si tiene. El sello, mañana o pasado.</p>` + button('home', 'Volver a Hoy', 'primary'), { home });
+}
+
+// ---------- Consolidar el sello y repasos largos (Torre 0.10.122) ----------
+// Cada repaso se hace entero y vuelve en un solo intento. Si se deja a medias, sigue donde estaba.
+const longDue = x => !isRest(today()) && x.NextDate <= today();
+const units = () => ((state.snap && state.snap.Units) || []).filter(u => !state.events.some(e => e.Type === 'UNIT' && e.Key === u.Id));
+const longRunes = () => ((state.snap && state.snap.LongRunes) || []).filter(r => formula(r.Formula) && !state.events.some(e => e.Type === 'LONGRUNE' && e.Key === r.Key));
+const unitKey = u => 'unit:' + u.Id + ':' + u.Token;
+const unitTitle = u => u.Hidden ? 'sin indicar el tema' : u.Title.replace(/ · sello del tema$/, '');
+function retentionHome(handlers) {
+  const now = units().filter(longDue), runes = longRunes().filter(longDue); let html = '';
+  now.forEach((u, i) => {
+    html += `<button type="button" class="action" id="unit-${i}"><span class="badge echo">REPASO</span>${state.drafts[unitKey(u)] ? '<strong>A medias · </strong>' : ''}Sello de ${esc(unitTitle(u))} · ${esc(u.Label)} · ${u.Items.length === 1 ? '1 pregunta' : u.Items.length + ' preguntas'}</button>`;
+    handlers['unit-' + i] = () => unitQuestion(u);
+  });
+  if (runes.length) { html += `<button type="button" class="action" id="long-runes"><span class="badge echo">REPASO</span>Runas a largo plazo · ${runes.length === 1 ? '1 Runa' : runes.length + ' Runas'}</button>`; handlers['long-runes'] = () => longRune(); }
+  const later = units().filter(u => !longDue(u)).sort((a, b) => a.NextDate.localeCompare(b.NextDate))[0];
+  if (later) html += `<p class="muted small">Próximo repaso de un sello: ${esc(unitTitle(later))}, ${later.NextDate <= today() ? 'pendiente; hoy descansas' : esc(longDay(later.NextDate))}.</p>`;
+  return html ? '<h2>Repasos a largo plazo</h2>' + html : '';
+}
+function unitQuestion(u) {
+  const d = state.drafts[unitKey(u)] || { Answers: [] }, q = u.Items[d.Answers.length];
+  if (!q) return unitEnd(u, d);
+  studying('REPASO');
+  let pick = null;
+  show(`<h1>${u.Phase === 'LARGO' ? 'Repaso largo' : 'Consolidar el sello'}</h1><p class="muted">${esc(unitTitle(u))} · ${esc(u.Label)} · ${d.Answers.length + 1} de ${u.Items.length} · sin pistas</p>` + crops(q.Image, 'Pregunta')
+    + `<div class="choices" role="radiogroup" aria-label="Respuesta">${q.Choices.map(c => `<button type="button" class="chip choice" role="radio" aria-checked="false" data-choice="${esc(c)}">${esc(c)}</button>`).join('')}</div><p class="error-box" id="problem"></p>`
+    + button('check', 'COMPROBAR', 'primary') + '<p class="muted small">Para operar, si lo necesitas. No se guarda.</p>' + inkPad() + button('back', 'Dejarlo para luego', 'quiet'), {
+    check: async () => {
+      if (!pick) { view.querySelector('#problem').textContent = 'Elige una opción.'; return; }
+      const ok = pick === q.Answer, a = { Question: q.Question, Response: pick, Cause: null, Outcome: ok || u.Phase !== 'LARGO' ? null : 'SIGNIFICATIVO' };
+      d.Answers.push(a); state.drafts[unitKey(u)] = d; await save(); unitResult(u, q, a, ok);
+    }, back: home });
+  wireChoices(v => { pick = v; }); inkEdit({}, () => {}, { save: async () => {} });
+}
+function unitResult(u, q, a, ok) {
+  const last = state.drafts[unitKey(u)].Answers.length >= u.Items.length, options = u.Phase === 'LARGO' ? [['SIGNIFICATIVO', 'Olvido o confusión de concepto'], ['MENOR', 'Descuido: cálculo, lectura o errata']] : ((state.snap && state.snap.Causes) || []).map(c => [c.Code, c.Name]);
+  const field = u.Phase === 'LARGO' ? 'Outcome' : 'Cause';
+  show(`<h1>${ok ? 'Respuesta correcta' : 'Respuesta incorrecta'}</h1><div class="note ${ok ? 'good' : 'bad'}">${ok ? 'La correcta es ' + esc(q.Answer) : 'Has elegido ' + esc(a.Response) + ' La correcta es ' + esc(q.Answer)}</div>` + crops(q.Image, 'Pregunta') + (q.Solution.length ? '<h2>Solución</h2>' + crops(q.Solution, 'Solución') : '')
+    + (ok ? '' : `<h2>¿Por qué la has fallado?</h2><p class="muted">${u.Phase === 'LARGO' ? 'Un descuido no reinicia nada. Un olvido abre el Eco de esta pregunta.' : 'Es opcional.'}</p><div class="chips">${options.map(([code, name]) => `<button type="button" class="chip" aria-pressed="${a[field] === code}" data-why="${esc(code)}">${esc(name)}</button>`).join('')}</div>`)
+    + button('next', last ? 'TERMINAR EL REPASO' : 'SIGUIENTE', 'primary') + button('home', 'Dejarlo para luego', 'quiet'), { next: () => unitQuestion(u), home });
+  view.querySelectorAll('[data-why]').forEach(b => b.addEventListener('click', guard(async () => {
+    a[field] = a[field] === b.dataset.why && field === 'Cause' ? null : b.dataset.why; await save(); view.querySelectorAll('[data-why]').forEach(x => x.setAttribute('aria-pressed', x.dataset.why === a[field]));
+  })));
+}
+async function unitEnd(u, d) {
+  const right = d.Answers.filter((a, i) => a.Response === u.Items[i].Answer).length, all = right === u.Items.length;
+  state.events.push({ Id: uid(), Type: 'UNIT', At: new Date().toISOString(), Key: u.Id, Kind: u.Phase, Token: u.Token, Answered: d.Answers }); delete state.drafts[unitKey(u)]; await save();
+  const text = u.Phase === 'LARGO' ? (all ? 'Recordado sin ayuda.' : 'Volverás a practicarlo pronto. Conservas el sello.') : all ? (u.Step >= 2 ? 'Has completado los tres primeros repasos.' : 'Pasas al repaso siguiente.') : 'Como has fallado alguna, la serie de repasos vuelve a empezar. Conservas el sello.';
+  show(`<h1>Repaso hecho</h1><div class="note ${all ? 'good' : 'bad'}">${right} de ${u.Items.length} correctas</div><p>${text}</p><p class="muted small">La fecha del siguiente la pone la Torre del PC al sincronizar.</p>` + button('home', 'Volver a Hoy', 'primary'), { home });
+}
+const LONG_TASK = { RECORDAR: 'Escribe de memoria la expresión, qué significa cada símbolo y cuándo se puede usar.', SELECCIONAR: 'Sin mirar: ¿en qué situación la usarías y con qué hipótesis? Escribe también la expresión.', APLICAR: 'Plantea un caso breve que se resuelva con ella: qué fórmula eliges y por qué, cómo la aplicas y cómo compruebas las unidades.' };
+function longRune() {
+  const list = longRunes().filter(longDue), r = list[0]; if (!r) return home();
+  studying('REPASO');
+  const key = 'long:' + r.Key + ':' + r.Token, d = state.drafts[key] || (state.drafts[key] = { Revealed: false, Errors: [] }), f = formula(r.Formula), hide = r.Mode === 'APLICAR' && !d.Revealed;
+  const head = `<h1><span class="badge echo">REPASO</span>${hide ? 'Familia: ' + esc(f.Formula.Family) : `<span class="formula-name">${esc(f.Formula.Name)}</span>`}</h1><p class="muted">${esc(r.Label)} · ${list.length === 1 ? 'la última' : 'quedan ' + list.length}</p><p>${LONG_TASK[r.Mode] || LONG_TASK.RECORDAR}</p>`;
+  const later = async () => { await save(); home(); };
+  if (!d.Revealed) {
+    show(head + inkPad() + button('reveal', 'LA HE ESCRITO EN PAPEL · COMPARAR', 'primary') + button('later', 'Dejarlo para luego', 'quiet'), { later, reveal: async () => { d.Revealed = true; await save(); longRune(); } });
+    return inkEdit(d, () => { view.querySelector('#reveal').textContent = hasInk(d.Ink) ? 'COMPARAR CON LA ORIGINAL' : 'LA HE ESCRITO EN PAPEL · COMPARAR'; });
+  }
+  const rate = rating => async () => {
+    if (rating !== 'COMPLETA' && !d.Errors.length) { view.querySelector('#problem').textContent = 'Marca al menos un tipo de error.'; return; }
+    state.events.push({ Id: uid(), Type: 'LONGRUNE', At: new Date().toISOString(), Key: r.Key, Token: r.Token, Rating: rating, Errors: rating === 'COMPLETA' ? [] : d.Errors.slice() }); delete state.drafts[key]; await save(); longRune();
+  };
+  show(head + (hasInk(d.Ink) ? '<h2>Tu respuesta</h2>' + inkCopy() + '<h2>Original</h2>' : '<p>Compara lo que has escrito en papel con la original:</p>') + reference(f)
+    + '<h2>¿Qué ha fallado?</h2><p class="muted">Solo si no la has recordado entera.</p><div class="chips">' + ERRORS.map(e => `<button type="button" class="chip" aria-pressed="${d.Errors.includes(e)}" data-error="${esc(e)}">${esc(e)}</button>`).join('') + '</div><p class="error-box" id="problem"></p>'
+    + button('full', 'La recordé completa', 'primary') + button('part', 'La recordé en parte') + button('fail', 'No la recordé o me equivoqué') + button('later', 'Dejarlo para luego', 'quiet'), { full: rate('COMPLETA'), part: rate('PARCIAL'), fail: rate('FALLO'), later });
+  if (hasInk(d.Ink)) inkStill(d.Ink);
+  view.querySelectorAll('[data-error]').forEach(b => b.addEventListener('click', guard(async () => { const e = b.dataset.error, on = !d.Errors.includes(e); d.Errors = on ? d.Errors.concat(e) : d.Errors.filter(x => x !== e); b.setAttribute('aria-pressed', on); await save(); })));
 }
 
 // ---------- Sello del tema ----------
@@ -686,6 +763,7 @@ async function seal(x) {
     }, back: home });
 }
 function sealItem(x, work, run) {
+  studying('SELLO');
   const items = sealItems(x), q = items[work.At], running = run || clock.work === work, shown = work.Panel !== '';
   const ink = work.Ink[q.Id] || (work.Ink[q.Id] = [newSheet()]); work.Sheets = ink; if (work.Cur >= ink.length) work.Cur = 0;
   const paint = () => { const c = view.querySelector('#clock'); if (c) c.textContent = clockText(clockMs(work)); };
@@ -795,7 +873,7 @@ async function cloudPush() {
     part.forEach(x => { x.event.Exported = true; }); await save(); part = []; size = 0;
   };
   for (const event of pending) { const full = await fullEvent(event), length = JSON.stringify(full).length; if (size + length > BATCH_LIMIT) await send(); part.push({ event, full }); size += length; }
-  await send(); return pending.length;
+  await send(); return pending.filter(e => e.Type !== 'TIME' && e.Type !== 'FIN').length;
 }
 async function cloudSync(manual) {
   if (!googleClient || sync.running || !cloudLive()) return;
@@ -828,7 +906,38 @@ function cloudHome(handlers) {
     + (cloud.on ? '' : '<p class="muted small">Se sincronizará sola. La app solo podrá ver la carpeta que cree ella, no el resto de tu Drive.</p>');
 }
 
+// ---------- Tiempo de estudio (Torre 0.10.122) ----------
+// Cuenta el rato entre un toque y el siguiente mientras hay una actividad abierta. Un hueco largo no cuenta: 5 min en un test o una Runa y
+// 20 con el cronómetro de un problema en marcha, donde pensar sin escribir es normal. Al volver a «Hoy» sale hacia la Torre del PC.
+const meter = { kind: null, last: 0 };
+const GAP = 5 * 60000, GAP_CLOCK = 20 * 60000, MIN_STUDY = 15;
+function meterTouch() {
+  const now = Date.now();
+  if (meter.kind && meter.last) {
+    const gap = now - meter.last;
+    if (gap > 0 && gap <= (clock.work ? GAP_CLOCK : GAP)) { const key = today() + '|' + meter.kind, all = state.drafts.study || (state.drafts.study = {}); all[key] = (all[key] || 0) + gap / 1000; }
+  }
+  meter.last = now;
+}
+function studying(kind) { if (meter.kind !== kind) { meterTouch(); meter.kind = kind; } }
+// Solo con una Torre que sepa recibirlo. Lo que aún no ha salido se junta en un solo apunte por día y actividad.
+async function meterFlush() {
+  const all = state.drafts.study; if (!all || !state.snap || !state.snap.Study) return;
+  let changed = false;
+  for (const [key, seconds] of Object.entries(all)) {
+    if (seconds < MIN_STUDY) continue;
+    const [day, kind] = key.split('|'), open = state.events.find(e => e.Type === 'TIME' && !e.Exported && e.Day === day && e.Kind === kind);
+    if (open) open.Seconds += Math.round(seconds); else state.events.push({ Id: uid(), Type: 'TIME', At: new Date().toISOString(), Day: day, Kind: kind, Seconds: Math.round(seconds) });
+    delete all[key]; changed = true;
+  }
+  if (changed) await save();
+}
+// Avisa a la Torre de que un test del plan se ha terminado; ella decide qué tarea marca.
+function finished(item) { if (state.snap && state.snap.Study) state.events.push({ Id: uid(), Type: 'FIN', At: new Date().toISOString(), Key: item }); }
+const answers = () => state.events.filter(e => e.Type !== 'TIME' && e.Type !== 'FIN');
+
 function home() {
+  studying(null); meterFlush().catch(() => {});
   if (sync.ready) { const text = sync.ready; sync.ready = null; loadState(text, true).catch(err => { sync.failed = true; sync.text = err.message; cloud.md5 = null; home(); }); return; }
   document.getElementById('today').textContent = longDay(today());
   const s = state.snap;
@@ -867,16 +976,17 @@ function home() {
   if (s.Leg && s.Leg.Items.length) html += legHome(handlers2);
   if (s.Retos && s.Retos.length) html += retosHome(handlers2);
   if (s.Problems && s.Problems.length) html += problemsHome(handlers2);
+  html += retentionHome(handlers2);
   html += sealHome(handlers2);
 
   if (!isRest(today())) html += '<h2>Estudiar</h2>' + button('catalog', 'Elegir fórmula · estudio libre');
 
   html += '<h2>Pasar al PC</h2>' + cloudHome(handlers2);
   const auto = cloudLive();
-  const unsent = state.events.filter(e => !e.Exported).length, waiting = state.events.length - unsent;
-  if (!state.events.length) html += '<p class="muted">No tienes intentos por pasar.</p>';
+  const mine = answers(), unsent = mine.filter(e => !e.Exported).length, waiting = mine.length - unsent;
+  if (!mine.length) html += '<p class="muted">No tienes intentos por pasar.</p>';
   else {
-    html += `<p>${state.events.length === 1 ? 'Tienes 1 intento' : 'Tienes ' + state.events.length + ' intentos'} por incorporar a la Torre del PC.</p>`;
+    html += `<p>${mine.length === 1 ? 'Tienes 1 intento' : 'Tienes ' + mine.length + ' intentos'} por incorporar a la Torre del PC.</p>`;
     if (waiting && !unsent) html += '<p class="muted small">Ya los guardaste en Drive. Cuando la Torre del PC los incorpore y cargues aquí el estado nuevo, desaparecerán. Puedes volver a guardarlos sin miedo: no se duplican.</p>';
     html += (auto ? '<details><summary class="muted small">Guardarlos a mano</summary>' : '') + button('export', 'GUARDAR INTENTOS EN DRIVE', unsent && !auto ? 'primary' : '');
     html += '<p class="muted small">En el menú de compartir, elige «Guardar en Archivos» y la carpeta <strong>Google Drive › Mi unidad › Opos › La Torre iPad</strong>. La Torre del PC los incorpora al abrirse o con «Sincronizar con el iPad» en el Archivo de Runas.</p>' + (auto ? '</details>' : '');
@@ -913,6 +1023,7 @@ function catalog() {
 }
 
 function study(f, m) {
+  studying('RUNAS');
   const d = f.Formula;
   let html = `<h1><span class="formula-name">${esc(d.Name)}</span> · ${esc(m.Mode)}</h1>` + reference(f)
     + `<p class="guide">Guía de estudio · ${esc(d.Priority)} · ${esc(d.Strategy.replace(/_/g, ' ').toLowerCase())}\nObjetivo: ${esc(d.Objective)}</p>`;
@@ -944,6 +1055,7 @@ function recallHeader(r) {
 
 function recall(r) {
   if (isRest(today())) return home();
+  studying('RUNAS');
   const draft = draftOf(r);
   if (draft.Revealed) return compare(r);
   let html = recallHeader(r)
@@ -975,6 +1087,7 @@ function keep(draft) {
 }
 
 function compare(r) {
+  studying('RUNAS');
   const draft = draftOf(r);
   let html = recallHeader(r)
     + (hasInk(draft.Ink) ? '<h2>Tu respuesta</h2>' + inkCopy() : '')
@@ -1020,6 +1133,7 @@ function result(r, rating, help) {
 }
 
 function sheet(h) {
+  studying('RUNAS');
   const d = state.drafts['sheet:' + h.Topic] || (state.drafts['sheet:' + h.Topic] = { Index: 0, Revealed: false, Ratings: [] });
   if (d.Index >= h.Runes.length) return sheetEnd(h, d);
   const f = formula(h.Runes[d.Index]);
@@ -1076,7 +1190,7 @@ async function loadState(text, auto) {
     const res = receipts.get(e.Id);
     const sheetName = e.Type === 'SHEET' && (snap.Sheets || []).find(x => x.Topic === e.Topic);
     const problemName = e.Type === 'PROBLEM' && ((state.snap && state.snap.Problems) || []).concat(snap.Problems || []).find(x => x.Id === e.Problem);
-    if (res && res !== APPLIED) state.notices.push({ what: (e.Type === 'LEG' ? 'Pregunta de Legislación' : e.Type === 'SEAL' ? 'Sello de ' + e.Topic.replace('AEMET2026-', '') + ' (lo escrito está en el PDF)' : e.Type === 'REPASO' ? 'Repaso antes del sello' : e.Type === 'RETO' ? 'Reto de test de ' + (((snap.Retos || []).concat((state.snap && state.snap.Retos) || []).find(x => x.Question === e.Question) || {}).TopicName || 'un tema') : e.Type === 'PROBLEM' ? 'Problema ' + (problemName ? problemName.TopicName + ', ' + problemName.Label : e.Problem) : e.Type === 'SHEET' ? 'Hoja de Runas de ' + (sheetName ? sheetName.Name : e.Topic) : (e.Type === 'START' ? 'Empezar ' : 'Repaso de ') + (names.get(e.Key) || e.Key)) + ' (' + new Date(e.At).toLocaleString('es-ES', { dateStyle: 'short', timeStyle: 'short' }) + ')', reason: res });
+    if (res && res !== APPLIED) state.notices.push({ what: (e.Type === 'TIME' || e.Type === 'FIN' ? 'Tiempo de estudio' : e.Type === 'UNIT' ? 'Repaso del sello' : e.Type === 'LONGRUNE' ? 'Repaso largo de una Runa' : e.Type === 'LEG' ? 'Pregunta de Legislación' : e.Type === 'SEAL' ? 'Sello de ' + e.Topic.replace('AEMET2026-', '') + ' (lo escrito está en el PDF)' : e.Type === 'REPASO' ? 'Repaso antes del sello' : e.Type === 'RETO' ? 'Reto de test de ' + (((snap.Retos || []).concat((state.snap && state.snap.Retos) || []).find(x => x.Question === e.Question) || {}).TopicName || 'un tema') : e.Type === 'PROBLEM' ? 'Problema ' + (problemName ? problemName.TopicName + ', ' + problemName.Label : e.Problem) : e.Type === 'SHEET' ? 'Hoja de Runas de ' + (sheetName ? sheetName.Name : e.Topic) : (e.Type === 'START' ? 'Empezar ' : 'Repaso de ') + (names.get(e.Key) || e.Key)) + ' (' + new Date(e.At).toLocaleString('es-ES', { dateStyle: 'short', timeStyle: 'short' }) + ')', reason: res });
   }
   const gone = state.events.filter(e => receipts.has(e.Id) && (e.Type === 'PROBLEM' || e.Type === 'SEAL'));
   state.events = state.events.filter(e => !receipts.has(e.Id));
@@ -1108,7 +1222,9 @@ async function exportEvents() {
 }
 
 // ---------- Arranque ----------
-const hidden = () => { const f = onHide; if (f) f(); };
+// Al salir de la app se cierra el tramo: el rato fuera no cuenta.
+const hidden = () => { const f = onHide; if (f) f(); if (meter.kind) { meterTouch(); save(); } meter.last = 0; };
+for (const type of ['pointerdown', 'pointerup', 'keydown', 'touchmove']) document.addEventListener(type, meterTouch, { capture: true, passive: true });
 document.addEventListener('visibilitychange', () => { if (document.hidden) hidden(); else if (atHome) cloudTick(); });
 window.addEventListener('online', () => { if (atHome) cloudTick(); });
 cloudReturn();
