@@ -132,6 +132,7 @@ Variables y unidades: ${esc(d.Variables)}${d.Notes ? '\n' + esc(d.Notes) : ''}</
 // así el dibujo encaja igual con el iPad en vertical o en horizontal. Vive en el borrador y se borra al valorar la Runa.
 // Lienzo oscuro, como el fondo de la app: tinta clara (--text) y cian de la Torre (--cyan). Un trazo cian lleva color = 1.
 const INK_COLORS = ['#e9eff5', '#73d9e4'];
+const INK_GRID = 24; // lado de los cuadritos del fondo (las líneas están en styles.css)
 const INK_HOLD = 600; // milisegundos con el lápiz quieto para convertir el trazo en una recta
 const INK_LAG = 6; // lo máximo que el trazo se queda por detrás del lápiz
 const INK_STEADY = .28; // estabilización: 1 = sin filtro; cuanto más bajo, más firme y con más retraso
@@ -171,7 +172,7 @@ function inkTail(ctx, s) {
 function inkPaint(canvas, strokes, height) {
   const width = canvas.clientWidth; if (!width) return null;
   const scale = width / INK_W, dpr = window.devicePixelRatio || 1;
-  canvas.style.height = height * scale + 'px';
+  canvas.style.height = height * scale + 'px'; const cell = Math.round(INK_GRID * scale * dpr) / dpr + 'px'; canvas.style.backgroundSize = cell + ' ' + cell;
   canvas.width = Math.round(width * dpr); canvas.height = Math.round(height * scale * dpr);
   const ctx = canvas.getContext('2d');
   ctx.setTransform(scale * dpr, 0, 0, scale * dpr, 0, 0);

@@ -81,7 +81,9 @@ select { width: 100%; min-height: 48px; font: inherit; color: var(--text); backg
 .swatch { display: inline-block; width: 14px; height: 14px; margin-right: 8px; border-radius: 50%; background: var(--text); vertical-align: -2px; }
 .swatch.second { background: var(--cyan); }
 canvas.ink {
-  display: block; width: 100%; margin: 0 0 14px; background: var(--night); outline: 1px solid var(--line); border-radius: 8px; cursor: crosshair;
+  display: block; width: 100%; margin: 0 0 14px; outline: 1px solid var(--line);
+  background: linear-gradient(to right, rgba(163, 179, 196, .12) 1px, transparent 1px) -1px -1px, linear-gradient(to bottom, rgba(163, 179, 196, .12) 1px, transparent 1px) -1px -1px var(--night);
+  border-radius: 8px; cursor: crosshair;
   touch-action: pan-y pinch-zoom; -webkit-user-select: none; user-select: none; -webkit-touch-callout: none; -webkit-tap-highlight-color: transparent;
 }
 canvas.still { cursor: default; }
