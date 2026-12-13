@@ -110,4 +110,7 @@ details { margin: 0 0 12px; }
 summary { min-height: 44px; padding: 8px 0; cursor: pointer; }
 
 .tag { display: inline-block; font-size: 13px; padding: 1px 8px; border-radius: 10px; border: 1px solid var(--line); color: var(--mist); margin-right: 6px; }
+.choices { display: flex; flex-wrap: wrap; gap: 12px; margin: 14px 0 6px; }
+.choice { min-width: 92px; min-height: 56px; font-size: 22px; }
+.choice[aria-checked="true"] { background: #1f4a55; border-color: var(--cyan); color: var(--text); }
 .error-box { color: var(--crimson); min-height: 1em; margin: 0 0 10px; }

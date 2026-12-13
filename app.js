@@ -111,14 +111,14 @@ const view = document.getElementById('view');
 const esc = s => String(s == null ? '' : s).replace(/[&<>"']/g, c => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' })[c]);
 function el(html) { const t = document.createElement('template'); t.innerHTML = html.trim(); return t.content; }
 // onLeave: al cambiar de pantalla. onHide: al salir de la app o bloquear el iPad.
-let onLeave = null, onHide = null;
+let onLeave = null, onHide = null, atHome = false;
 function showWork(html, handlers) {
   const top = window.scrollY, same = document.body.classList.contains('working');
   onLeave = null; show(html, handlers); document.body.classList.add('working');
   if (same) window.scrollTo(0, top);
 }
 function show(html, handlers) {
-  const leave = onLeave; onLeave = onHide = null; if (leave) leave();
+  const leave = onLeave; onLeave = onHide = null; atHome = false; if (leave) leave();
   document.body.classList.remove('working');
   view.replaceChildren(el(html));
   for (const [id, fn] of Object.entries(handlers || {})) { const node = view.querySelector('#' + id); if (node) node.addEventListener('click', guard(fn)); }
@@ -361,8 +361,8 @@ function problemsHome(handlers) {
   open.concat(echoes).forEach((p, i) => { html += problemButton('now-' + i, p, true); handlers['now-' + i] = () => problem(p); });
   const topics = [...new Set(list.filter(p => p.Kind !== 'ECO').map(p => p.Topic))];
   topics.forEach((t, i) => {
-    const mine = list.filter(p => p.Topic === t && p.Kind !== 'ECO'), first = mine.filter(p => p.Kind === 'NUEVO').length, again = mine.length - first;
-    html += button('topic-' + i, mine[0].TopicName + ' · ' + [first ? first + ' por primera vez' : '', again ? again + ' por repetir' : ''].filter(Boolean).join(' · '));
+    const mine = list.filter(p => p.Topic === t && p.Kind !== 'ECO'), first = mine.filter(p => p.Kind === 'NUEVO' && p.Ready !== false).length, again = mine.filter(p => p.Kind === 'REPETIR').length, wait = mine.length - first - again;
+    html += button('topic-' + i, mine[0].TopicName + ' · ' + [first ? first + ' por primera vez' : '', again ? again + ' por repetir' : '', wait ? wait + ' tras sus retos' : ''].filter(Boolean).join(' · '));
     handlers['topic-' + i] = () => problemTopic(t);
   });
   if (!list.length) html += '<p class="muted">No te queda ningún problema básico por hacer.</p>';
@@ -375,9 +375,11 @@ function problemTopic(topic) {
   if (!list.length) return home();
   let html = `<h1>${esc(list[0].TopicName)}</h1><p class="muted">Problemas básicos del tema.</p>`;
   for (const [kind, title] of [['ECO', 'Repasos de Ecos'], ['REPETIR', 'Por repetir'], ['NUEVO', 'Por primera vez']]) {
-    const mine = list.filter(p => p.Kind === kind); if (!mine.length) continue;
-    html += `<h2>${title}</h2>`;
-    mine.forEach(p => { const id = 'p' + list.indexOf(p); html += problemButton(id, p); handlers[id] = () => problem(p); });
+    const all = list.filter(p => p.Kind === kind), mine = all.filter(p => p.Ready !== false), wait = all.filter(p => p.Ready === false);
+    const add = p => { const id = 'p' + list.indexOf(p); html += problemButton(id, p); handlers[id] = () => problem(p); };
+    if (mine.length) { html += `<h2>${title}</h2>`; mine.forEach(add); }
+    // Como en el estudio del tema: primero los retos del apartado y después sus problemas.
+    if (wait.length) { html += `<details><summary class="muted">Más adelante · ${wait.length} que van después de los retos de su apartado</summary>`; wait.forEach(add); html += '</details>'; }
   }
   show(html + button('back', 'Volver a Hoy', 'quiet'), handlers);
 }
@@ -501,16 +503,170 @@ async function finishProblem(p, work, rating, cause) {
     + (more ? button('next', 'Otro problema de ' + shortTopic(p), 'primary') : '') + button('home', 'Volver a Hoy', more ? '' : 'primary'), { next: () => problemTopic(p.Topic), home });
 }
 
+// ---------- Retos de test (Torre 0.10.119) ----------
+const retos = () => (state.snap && state.snap.Retos) || [];
+const retoSent = r => state.events.some(e => e.Type === 'RETO' && e.Question === r.Question && (e.EchoId || null) === (r.EchoId || null));
+const retoReady = r => !retoSent(r) && (r.Kind !== 'ECO' || echoDue(r));
+const retoGroup = r => r.Topic + '|' + (r.Apartado || '');
+function retosHome(handlers) {
+  const list = retos().filter(retoReady), echoes = list.filter(r => r.Kind === 'ECO'), fresh = list.filter(r => r.Kind !== 'ECO');
+  let html = '<h2>Retos de test</h2>';
+  if (echoes.length) { html += `<button type="button" class="action" id="reto-echo"><span class="badge echo">ECO</span>${echoes.length === 1 ? '1 pregunta que toca repasar' : echoes.length + ' preguntas que toca repasar'}</button>`; handlers['reto-echo'] = () => reto(() => retos().filter(r => r.Kind === 'ECO' && retoReady(r))); }
+  [...new Set(fresh.map(retoGroup))].forEach((g, i) => {
+    const mine = fresh.filter(r => retoGroup(r) === g);
+    html += button('reto-' + i, shortTopic(mine[0]) + ' · ' + mine[0].Title + ' · ' + (mine.length === 1 ? '1 reto' : mine.length + ' retos'));
+    handlers['reto-' + i] = () => { const next = () => retos().filter(r => retoGroup(r) === g && r.Kind !== 'ECO' && retoReady(r)); return mine[0].Read || state.events.some(e => e.Type === 'RETO' && retoGroup(e) === g) ? reto(next) : retoIntro(mine[0], mine.length, next); };
+  });
+  if (!list.length) html += '<p class="muted">No te queda ningún reto abierto.</p>';
+  return html;
+}
+function retoIntro(r, count, next) {
+  show(`<h1>${esc(shortTopic(r))}</h1><h2>${esc(r.Title)}</h2><div class="note">Antes de los retos va la teoría: lee este apartado en el Grimorio de la Torre o en tus apuntes. Si los haces sin haberlo leído, los fallos no te dirán nada.</div>`
+    + button('go', 'YA LO HE LEÍDO · hacer ' + (count === 1 ? 'el reto' : 'los ' + count + ' retos'), 'primary') + button('back', 'Volver a Hoy', 'quiet'), { go: () => reto(next), back: home });
+}
+// next: los que quedan por hacer del grupo; se vuelve a calcular después de cada respuesta.
+function reto(next) {
+  const left = next(), r = left[0]; if (!r) return home();
+  let pick = null;
+  const html = `<h1>${badge(r)}${esc(shortTopic(r))}</h1><p class="muted">${esc(r.Kind === 'ECO' ? r.Label : r.Title + ' · ' + r.Label)}${r.Exam ? ' · ' + esc(r.Exam) : ''} · ${left.length === 1 ? 'el último' : 'quedan ' + left.length}</p>`
+    + crops(r.Image, 'Pregunta') + `<div class="choices" role="radiogroup" aria-label="Respuesta">${r.Choices.map((c, i) => `<button type="button" class="chip choice" role="radio" aria-checked="false" data-choice="${i}">${esc(c)}</button>`).join('')}</div>`
+    + '<p class="error-box" id="problem"></p>' + button('check', 'COMPROBAR', 'primary')
+    + '<p class="muted small">Para operar, si lo necesitas. No se guarda.</p>' + inkPad() + button('back', 'Volver a Hoy', 'quiet');
+  show(html, {
+    check: async () => {
+      if (pick === null) { view.querySelector('#problem').textContent = 'Elige una opción.'; return; }
+      const event = { Id: uid(), Type: 'RETO', At: new Date().toISOString(), Topic: r.Topic, Apartado: r.Apartado || null, Question: r.Question, Kind: r.Kind, EchoId: r.EchoId || null, Response: r.Choices[pick], Cause: null };
+      state.events.push(event); await save(); retoResult(r, event, next);
+    },
+    back: home
+  });
+  view.querySelectorAll('[data-choice]').forEach(b => b.addEventListener('click', () => {
+    pick = Number(b.dataset.choice); view.querySelectorAll('[data-choice]').forEach(x => x.setAttribute('aria-checked', x === b)); view.querySelector('#problem').textContent = '';
+  }));
+  inkEdit({}, () => {}, { save: async () => {} });
+}
+function retoResult(r, event, next) {
+  const ok = event.Response === r.Answer, causes = (state.snap && state.snap.Causes) || [], more = next().length;
+  let html = `<h1>${ok ? 'Respuesta correcta' : 'Respuesta incorrecta'}</h1><div class="note ${ok ? 'good' : 'bad'}">${ok ? 'La correcta es ' + esc(r.Answer) + '.' : 'Has elegido ' + esc(event.Response) + ' La correcta es ' + esc(r.Answer)}</div>` + crops(r.Image, 'Pregunta')
+    + (r.Solution.length ? '<h2>Solución</h2>' + crops(r.Solution, 'Solución') : '');
+  if (!ok) html += '<h2>¿Por qué la has fallado?</h2><p class="muted">Es opcional. La causa ajusta su Eco.</p><div class="chips" id="causes">' + causes.map(c => `<button type="button" class="chip" aria-pressed="${event.Cause === c.Code}" data-cause="${esc(c.Code)}">${esc(c.Name)}</button>`).join('') + '</div>';
+  html += more ? button('next', 'SIGUIENTE', 'primary') + button('home', 'Volver a Hoy', 'quiet') : button('home', 'HECHO · volver a Hoy', 'primary');
+  show(html, { next: () => reto(next), home });
+  openEvent = event; onLeave = () => { openEvent = null; };
+  view.querySelectorAll('[data-cause]').forEach(b => b.addEventListener('click', guard(async () => {
+    event.Cause = event.Cause === b.dataset.cause ? null : b.dataset.cause; await save();
+    view.querySelectorAll('[data-cause]').forEach(x => x.setAttribute('aria-pressed', x.dataset.cause === event.Cause));
+  })));
+}
+
+// ---------- Sincronización automática con Drive ----------
+// Permiso «drive.file»: la app solo ve los archivos que crea ella. Crea la carpeta «Torre de bolsillo» con un estado.json vacío, que la
+// Torre del PC rellena, y deja ahí tus intentos. El identificador de cliente es público por diseño: no da acceso a nada por sí solo.
+let googleClient = '';
+const CLOUD_FOLDER = 'Torre de bolsillo', DRIVE_SCOPE = 'https://www.googleapis.com/auth/drive.file', BATCH_LIMIT = 4000000;
+const cloud = Object.assign({ on: false, token: null, until: 0, folder: null, file: null, md5: null, ask: null, askAt: 0, silent: true, lastOk: null }, (() => { try { return JSON.parse(localStorage.getItem('torre-cloud')) || {}; } catch { return {}; } })());
+const sync = { running: false, tried: 0, failed: false, text: '', ready: null };
+const keepCloud = () => localStorage.setItem('torre-cloud', JSON.stringify(cloud));
+const cloudLive = () => cloud.on && !!cloud.token && Date.now() < cloud.until;
+const unsentEvents = () => state.events.filter(e => !e.Exported && e !== openEvent);
+let openEvent = null;   // reto recién respondido: no sale hasta que pasas del resultado, por si indicas la causa
+
+function cloudAsk(silent) {
+  cloud.ask = uid(); cloud.askAt = Date.now(); cloud.askSilent = silent; keepCloud();
+  const query = new URLSearchParams({ client_id: googleClient, redirect_uri: location.origin + location.pathname.replace(/index\.html$/, ''), response_type: 'token', scope: DRIVE_SCOPE, state: cloud.ask, include_granted_scopes: 'false' });
+  if (silent) query.set('prompt', 'none');
+  cloudGo('https://accounts.google.com/o/oauth2/v2/auth?' + query);
+}
+let cloudGo = url => { location.href = url; };
+// Vuelta de Google: el permiso llega en la dirección y se quita de ahí enseguida.
+function cloudReturn() {
+  const back = new URLSearchParams(location.hash.slice(1)); if (!back.has('state')) return;
+  history.replaceState(null, '', location.pathname);
+  if (!cloud.ask || back.get('state') !== cloud.ask) return;
+  const silent = cloud.askSilent; cloud.ask = null;
+  if (back.get('access_token') && (back.get('scope') || '').split(' ').includes(DRIVE_SCOPE)) { cloud.on = true; cloud.token = back.get('access_token'); cloud.until = Date.now() + (Number(back.get('expires_in')) - 120) * 1000; }
+  else if (silent) cloud.silent = false;   // Safari no deja renovarlo solo: a partir de ahora, con un toque
+  else sync.text = 'Google no ha dado el permiso. Puedes intentarlo otra vez.';
+  keepCloud();
+}
+async function drive(path, options = {}) {
+  const res = await fetch('https://www.googleapis.com/' + path, Object.assign({}, options, { headers: Object.assign({ Authorization: 'Bearer ' + cloud.token }, options.headers) }));
+  if (res.status === 401) { cloud.token = null; keepCloud(); throw new Error('El permiso de Google ha caducado.'); }
+  if (!res.ok) { const err = new Error('Drive ha respondido con un error (' + res.status + ').'); err.status = res.status; throw err; }
+  return res;
+}
+async function driveCreate(name, parent, content) {
+  if (content === null) return (await drive('drive/v3/files?fields=id', { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ name, mimeType: 'application/vnd.google-apps.folder' }) })).json();
+  const mark = 'torre' + uid(), meta = JSON.stringify({ name, parents: [parent], mimeType: 'application/json' });
+  return (await drive('upload/drive/v3/files?uploadType=multipart&fields=id', { method: 'POST', headers: { 'Content-Type': 'multipart/related; boundary=' + mark },
+    body: `--${mark}\r\nContent-Type: application/json; charset=UTF-8\r\n\r\n${meta}\r\n--${mark}\r\nContent-Type: application/json\r\n\r\n${content}\r\n--${mark}--` })).json();
+}
+async function driveFind(q) { return (await (await drive('drive/v3/files?fields=files(id)&orderBy=createdTime&q=' + encodeURIComponent(q + ' and trashed = false'))).json()).files[0]; }
+async function cloudSetup() {
+  const folder = (await driveFind(`name = '${CLOUD_FOLDER}' and mimeType = 'application/vnd.google-apps.folder'`)) || (await driveCreate(CLOUD_FOLDER, null, null));
+  const file = (await driveFind(`name = 'estado.json' and '${folder.id}' in parents`)) || (await driveCreate('estado.json', folder.id, '{}'));
+  cloud.folder = folder.id; cloud.file = file.id; cloud.md5 = null; keepCloud();
+}
+async function cloudInfo() {
+  if (cloud.file) {
+    try { const info = await (await drive('drive/v3/files/' + cloud.file + '?fields=md5Checksum,size,trashed')).json(); if (!info.trashed) return info; }
+    catch (err) { if (err.status !== 404) throw err; }
+  }
+  await cloudSetup(); return (await drive('drive/v3/files/' + cloud.file + '?fields=md5Checksum,size,trashed')).json();
+}
+// Los intentos salen en tandas de unos 4 MB como mucho, que es lo que admite una subida sencilla.
+async function cloudPush() {
+  const pending = unsentEvents(); let part = [], size = 0, n = 0;
+  const send = async () => {
+    if (!part.length) return;
+    await driveCreate('intentos-' + stamp() + '-' + (++n) + '.json', cloud.folder, JSON.stringify({ Format: FORMAT, Device: 'iPad', ExportedAt: new Date().toISOString(), Events: part.map(x => x.full) }));
+    part.forEach(x => { x.event.Exported = true; }); await save(); part = []; size = 0;
+  };
+  for (const event of pending) { const full = await fullEvent(event), length = JSON.stringify(full).length; if (size + length > BATCH_LIMIT) await send(); part.push({ event, full }); size += length; }
+  await send(); return pending.length;
+}
+async function cloudSync(manual) {
+  if (!googleClient || sync.running || !cloudLive()) return;
+  if (!manual && Date.now() - sync.tried < 60000 && (sync.failed || !unsentEvents().length)) return;
+  sync.running = true; sync.tried = Date.now(); sync.text = 'Sincronizando con Drive…'; cloudPaint();
+  try {
+    const info = await cloudInfo(), sent = await cloudPush();
+    if (Number(info.size) < 100) sync.text = 'Conectado. Falta que la Torre del PC deje tu estado: ábrela o ciérrala una vez.';
+    else {
+      if (info.md5Checksum !== cloud.md5) { sync.ready = await (await drive('drive/v3/files/' + cloud.file + '?alt=media')).text(); cloud.md5 = info.md5Checksum; }
+      sync.text = 'Sincronizado a las ' + new Date().toLocaleTimeString('es-ES', { hour: '2-digit', minute: '2-digit' }) + (sent ? '. Intentos enviados: ' + sent : '') + '.';
+    }
+    cloud.lastOk = Date.now(); sync.failed = false; keepCloud();
+  } catch (err) { sync.failed = true; sync.text = navigator.onLine === false ? 'Sin conexión: se sincronizará cuando vuelva.' : 'No se ha podido sincronizar. ' + (err.message || err); }
+  finally { sync.running = false; }
+  if (atHome) home(); else cloudPaint();
+}
+function cloudPaint() { const line = view.querySelector('#cloud-line'); if (line) line.textContent = sync.text; }
+// Al enseñar «Hoy»: sincroniza si se puede; si el permiso ha caducado, intenta renovarlo sin molestar (como mucho, una vez cada 10 minutos).
+function cloudTick() {
+  if (!googleClient || !cloud.on || navigator.onLine === false) return;
+  if (cloudLive()) return void cloudSync(false);
+  if (cloud.silent && Date.now() - cloud.askAt > 600000) cloudAsk(true);
+}
+function cloudHome(handlers) {
+  if (!googleClient) return '';
+  if (cloudLive()) { handlers['cloud-now'] = () => cloudSync(true); return `<p class="muted" id="cloud-line">${esc(sync.text || 'Conectado con Drive.')}</p>` + button('cloud-now', 'Sincronizar ahora'); }
+  handlers['cloud-on'] = () => cloudAsk(false);
+  return (sync.text ? `<p class="muted">${esc(sync.text)}</p>` : '') + button('cloud-on', cloud.on ? 'SINCRONIZAR CON DRIVE' : 'CONECTAR CON GOOGLE DRIVE', cloud.on && !unsentEvents().length ? '' : 'primary')
+    + (cloud.on ? '' : '<p class="muted small">Se sincronizará sola. La app solo podrá ver la carpeta que cree ella, no el resto de tu Drive.</p>');
+}
+
 function home() {
+  if (sync.ready) { const text = sync.ready; sync.ready = null; loadState(text, true).catch(err => { sync.failed = true; sync.text = err.message; cloud.md5 = null; home(); }); return; }
   document.getElementById('today').textContent = longDay(today());
   const s = state.snap;
-  let html = '<h1>Hoy</h1>';
+  const handlers2 = {}; let html = '<h1>Hoy</h1>';
   for (const n of state.notices) html += `<div class="note bad"><strong>La Torre del PC no ha podido incorporar un intento</strong><br>${esc(n.what)}: ${esc(n.reason)}</div>`;
   if (state.notices.length) html += button('clear-notices', 'Entendido, quitar estos avisos', 'quiet');
   if (!s) {
-    html += `<div class="note">Para empezar, carga tu estado. La Torre del PC lo deja en Google Drive, en la carpeta <strong>Opos › La Torre iPad</strong>, con el nombre <strong>estado.json</strong>, cada vez que se abre o se cierra.</div>`
+    html += cloudHome(handlers2) + `<div class="note">${googleClient ? 'También puedes hacerlo a mano.' : ''} Para empezar, carga tu estado. La Torre del PC lo deja en Google Drive, en la carpeta <strong>Opos › La Torre iPad</strong>, con el nombre <strong>estado.json</strong>, cada vez que se abre o se cierra.</div>`
       + button('load', 'CARGAR ESTADO', 'primary');
-    return show(html, { load: pick });
+    show(html, { load: pick, ...handlers2 }); atHome = true; return cloudTick();
   }
   const age = Math.round((parseDay(today()) - parseDay(isoDay(new Date(s.GeneratedAt)))) / 86400000);
   if (age >= 2) html += `<div class="note warn">Tu estado es del ${esc(longDay(isoDay(new Date(s.GeneratedAt))))}. Si has repasado Runas en el PC desde entonces, carga el estado nuevo para no repetir repasos.</div>`;
@@ -525,7 +681,7 @@ function home() {
   const later = runes().filter(r => !due.some(d => d.key === r.key) && !pendingReview(r.key)).sort((a, b) => (a.next || '').localeCompare(b.next || ''));
   if (later.length) html += `<p class="muted small">Próximos: ${later.slice(0, 6).map(r => esc(r.f.Formula.Name) + ' (' + esc(r.mode) + ', ' + esc(longDay(r.next)) + ')').join(' · ')}</p>`;
 
-  const due2 = dueSheets(), handlers2 = {};
+  const due2 = dueSheets();
   html += '<h2>Hojas de Runas por tema</h2>';
   if (!due2.length) html += `<p class="muted">${isRest(today()) ? 'Hoy no hay hojas.' : 'Hoy no te toca ninguna hoja.'}</p>`;
   due2.forEach((h, i) => { html += button('sheet-' + i, (sheetDraft(h.Topic) ? 'CONTINUAR LA HOJA · ' : 'HOJA DE RUNAS · ') + h.Name + ' · ' + h.Runes.length + ' Runas', 'primary'); handlers2['sheet-' + i] = () => sheet(h); });
@@ -536,18 +692,20 @@ function home() {
     html += '</details>';
   }
 
+  if (s.Retos && s.Retos.length) html += retosHome(handlers2);
   if (s.Problems && s.Problems.length) html += problemsHome(handlers2);
 
   if (!isRest(today())) html += '<h2>Estudiar</h2>' + button('catalog', 'Elegir fórmula · estudio libre');
 
-  html += '<h2>Pasar al PC</h2>';
+  html += '<h2>Pasar al PC</h2>' + cloudHome(handlers2);
+  const auto = cloudLive();
   const unsent = state.events.filter(e => !e.Exported).length, waiting = state.events.length - unsent;
   if (!state.events.length) html += '<p class="muted">No tienes intentos por pasar.</p>';
   else {
     html += `<p>${state.events.length === 1 ? 'Tienes 1 intento' : 'Tienes ' + state.events.length + ' intentos'} por incorporar a la Torre del PC.</p>`;
     if (waiting && !unsent) html += '<p class="muted small">Ya los guardaste en Drive. Cuando la Torre del PC los incorpore y cargues aquí el estado nuevo, desaparecerán. Puedes volver a guardarlos sin miedo: no se duplican.</p>';
-    html += button('export', 'GUARDAR INTENTOS EN DRIVE', unsent ? 'primary' : '');
-    html += '<p class="muted small">En el menú de compartir, elige «Guardar en Archivos» y la carpeta <strong>Google Drive › Mi unidad › Opos › La Torre iPad</strong>. La Torre del PC los incorpora al abrirse o con «Sincronizar con el iPad» en el Archivo de Runas.</p>';
+    html += (auto ? '<details><summary class="muted small">Guardarlos a mano</summary>' : '') + button('export', 'GUARDAR INTENTOS EN DRIVE', unsent && !auto ? 'primary' : '');
+    html += '<p class="muted small">En el menú de compartir, elige «Guardar en Archivos» y la carpeta <strong>Google Drive › Mi unidad › Opos › La Torre iPad</strong>. La Torre del PC los incorpora al abrirse o con «Sincronizar con el iPad» en el Archivo de Runas.</p>' + (auto ? '</details>' : '');
   }
 
   html += '<h2>Estado</h2>' + `<p class="muted small">Estado del PC: ${esc(new Date(s.GeneratedAt).toLocaleString('es-ES', { dateStyle: 'full', timeStyle: 'short' }))}</p>` + button('load', 'Cargar estado nuevo');
@@ -556,7 +714,7 @@ function home() {
   Object.assign(handlers, handlers2);
   if (drafted) handlers.continue = () => recall(drafted);
   due.forEach((r, i) => { handlers['due-' + i] = () => recall(r); });
-  show(html, handlers);
+  show(html, handlers); atHome = true; cloudTick();
 }
 
 function catalog() {
@@ -729,19 +887,22 @@ async function sheetEnd(h, d) {
 const picker = document.getElementById('picker');
 function pick() { picker.value = ''; picker.click(); }
 picker.addEventListener('change', guard(async () => {
-  const file = picker.files[0]; if (!file) return;
+  const file = picker.files[0]; if (file) await loadState(await file.text(), false);
+}));
+async function loadState(text, auto) {
   let snap;
-  try { snap = JSON.parse(await file.text()); } catch { throw new Error('Este archivo no se puede leer. Elige el estado.json de la carpeta La Torre iPad.'); }
+  try { snap = JSON.parse(text.replace(/^\ufeff/, '')); } catch { throw new Error('Este archivo no se puede leer. Elige el estado.json de la carpeta La Torre iPad.'); }
   if (snap && Array.isArray(snap.Events)) throw new Error('Este es un archivo de intentos. Elige el estado.json.');
   if (!snap || snap.Format !== FORMAT || !Array.isArray(snap.Formulas) || !Array.isArray(snap.Runes)) throw new Error('Este archivo no es un estado de la Torre, o es de otra versión.');
-  if (state.snap && snap.GeneratedAt < state.snap.GeneratedAt && !confirm('Este estado es más antiguo que el que ya tienes. ¿Cargarlo de todos modos?')) return;
+  const older = state.snap && snap.GeneratedAt < state.snap.GeneratedAt; if (older && auto) return home();
+  if (older && !confirm('Este estado es más antiguo que el que ya tienes. ¿Cargarlo de todos modos?')) return;
   const receipts = new Map((snap.Receipts || []).map(x => [x.Id, x.Result]));
   const names = new Map(snap.Formulas.flatMap(f => f.Modes.map(m => [m.Key, f.Formula.Name + ' · ' + m.Mode])).concat(snap.Runes.map(x => [x.Key, (snap.Formulas.find(f => f.Ref === x.Formula) || { Formula: { Name: x.Key } }).Formula.Name + ' · ' + x.Mode])));
   for (const e of state.events) {
     const res = receipts.get(e.Id);
     const sheetName = e.Type === 'SHEET' && (snap.Sheets || []).find(x => x.Topic === e.Topic);
     const problemName = e.Type === 'PROBLEM' && ((state.snap && state.snap.Problems) || []).concat(snap.Problems || []).find(x => x.Id === e.Problem);
-    if (res && res !== APPLIED) state.notices.push({ what: (e.Type === 'PROBLEM' ? 'Problema ' + (problemName ? problemName.TopicName + ', ' + problemName.Label : e.Problem) : e.Type === 'SHEET' ? 'Hoja de Runas de ' + (sheetName ? sheetName.Name : e.Topic) : (e.Type === 'START' ? 'Empezar ' : 'Repaso de ') + (names.get(e.Key) || e.Key)) + ' (' + new Date(e.At).toLocaleString('es-ES', { dateStyle: 'short', timeStyle: 'short' }) + ')', reason: res });
+    if (res && res !== APPLIED) state.notices.push({ what: (e.Type === 'RETO' ? 'Reto de test de ' + (((snap.Retos || []).concat((state.snap && state.snap.Retos) || []).find(x => x.Question === e.Question) || {}).TopicName || 'un tema') : e.Type === 'PROBLEM' ? 'Problema ' + (problemName ? problemName.TopicName + ', ' + problemName.Label : e.Problem) : e.Type === 'SHEET' ? 'Hoja de Runas de ' + (sheetName ? sheetName.Name : e.Topic) : (e.Type === 'START' ? 'Empezar ' : 'Repaso de ') + (names.get(e.Key) || e.Key)) + ' (' + new Date(e.At).toLocaleString('es-ES', { dateStyle: 'short', timeStyle: 'short' }) + ')', reason: res });
   }
   const gone = state.events.filter(e => receipts.has(e.Id) && e.Type === 'PROBLEM');
   state.events = state.events.filter(e => !receipts.has(e.Id));
@@ -749,12 +910,13 @@ picker.addEventListener('change', guard(async () => {
   await db.set('snap', snap); await save();
   for (const e of gone) await db.del('e:' + e.Id);
   home();
-}));
+}
 
+async function fullEvent({ Exported, ...e }) { return e.Type === 'PROBLEM' ? { ...e, Sheets: (await db.get('e:' + e.Id)) || [] } : e; }
 async function exportEvents() {
   if (!state.events.length) return;
   // Lo escrito en los problemas se guarda aparte y se añade aquí.
-  const events = await Promise.all(state.events.map(async ({ Exported, ...e }) => e.Type === 'PROBLEM' ? { ...e, Sheets: (await db.get('e:' + e.Id)) || [] } : e));
+  const events = await Promise.all(state.events.map(fullEvent));
   const batch = { Format: FORMAT, Device: 'iPad', ExportedAt: new Date().toISOString(), Events: events };
   const name = 'intentos-' + stamp() + '.json';
   const file = new File([JSON.stringify(batch)], name, { type: 'application/json' });
@@ -770,7 +932,9 @@ async function exportEvents() {
 
 // ---------- Arranque ----------
 const hidden = () => { const f = onHide; if (f) f(); };
-document.addEventListener('visibilitychange', () => { if (document.hidden) hidden(); });
+document.addEventListener('visibilitychange', () => { if (document.hidden) hidden(); else if (atHome) cloudTick(); });
+window.addEventListener('online', () => { if (atHome) cloudTick(); });
+cloudReturn();
 window.addEventListener('pagehide', hidden);
 if (navigator.storage && navigator.storage.persist) navigator.storage.persist().catch(() => {});
 document.getElementById('home-link').addEventListener('click', () => state.snap ? home() : null);
