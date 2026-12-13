@@ -3,6 +3,7 @@
 let uiSection = 'home';
 const uiIcon = name => `<img class="pixel-icon" src="assets/${name}.png" alt="">`;
 function uiNav(section) {
+  document.getElementById('header-sync').onclick = guard(syncScreen);
   if (section) uiSection = section;
   const nav = document.getElementById('main-nav'); if (!nav) return;
   nav.hidden = !state.snap;
