@@ -130,8 +130,8 @@ Variables y unidades: ${esc(d.Variables)}${d.Notes ? '\n' + esc(d.Notes) : ''}</
 // ---------- Lienzo para el Apple Pencil ----------
 // Tinta = { H: alto, S: [trazo] }, y cada trazo = [x, y, presión, x, y, presión…]. El ancho siempre son INK_W unidades,
 // así el dibujo encaja igual con el iPad en vertical o en horizontal. Vive en el borrador y se borra al valorar la Runa.
-// Tinta normal (el fondo de la app) y azul claro, el cian de la Torre algo más intenso para leerse sobre blanco. Un trazo azul lleva color = 1.
-const INK_COLORS = ['#0d1523', '#1e9bc4'];
+// Lienzo oscuro, como el fondo de la app: tinta clara (--text) y cian de la Torre (--cyan). Un trazo cian lleva color = 1.
+const INK_COLORS = ['#e9eff5', '#73d9e4'];
 const INK_HOLD = 600; // milisegundos con el lápiz quieto para convertir el trazo en una recta
 const INK_LAG = 6; // lo máximo que el trazo se queda por detrás del lápiz
 const INK_STEADY = .28; // estabilización: 1 = sin filtro; cuanto más bajo, más firme y con más retraso
@@ -139,7 +139,7 @@ const INK_W = 720, INK_H = 420, INK_MORE = 240;
 const hasInk = ink => !!ink && ink.S.length > 0;
 const inkPad = () => `<div class="ink-tools" role="toolbar" aria-label="Herramientas del lienzo">
     <button type="button" class="chip" id="ink-pen" aria-pressed="true"><i class="swatch"></i>Lápiz</button>
-    <button type="button" class="chip" id="ink-second" aria-pressed="false"><i class="swatch second"></i>Azul</button>
+    <button type="button" class="chip" id="ink-second" aria-pressed="false"><i class="swatch second"></i>Cian</button>
     <button type="button" class="chip" id="ink-eraser" aria-pressed="false">Goma</button>
     <button type="button" class="chip" id="ink-undo">Deshacer</button>
     <button type="button" class="chip" id="ink-clear">Borrar todo</button>
