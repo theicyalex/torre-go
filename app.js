@@ -127,6 +127,125 @@ function reference(f) {
 Variables y unidades: ${esc(d.Variables)}${d.Notes ? '\n' + esc(d.Notes) : ''}</p>`;
 }
 
+// ---------- Lienzo para el Apple Pencil ----------
+// Tinta = { H: alto, S: [trazo] }, y cada trazo = [x, y, presión, x, y, presión…]. El ancho siempre son INK_W unidades,
+// así el dibujo encaja igual con el iPad en vertical o en horizontal. Vive en el borrador y se borra al valorar la Runa.
+const INK_W = 720, INK_H = 420, INK_MORE = 240;
+const hasInk = ink => !!ink && ink.S.length > 0;
+const inkPad = () => `<div class="ink-tools" role="toolbar" aria-label="Herramientas del lienzo">
+    <button type="button" class="chip" id="ink-pen" aria-pressed="true">Lápiz</button>
+    <button type="button" class="chip" id="ink-eraser" aria-pressed="false">Goma</button>
+    <button type="button" class="chip" id="ink-undo">Deshacer</button>
+    <button type="button" class="chip" id="ink-clear">Borrar todo</button>
+    <button type="button" class="chip" id="ink-more">Más espacio</button>
+  </div><canvas class="ink" id="ink" role="img" aria-label="Lienzo para escribir la fórmula con el lápiz"></canvas>`;
+const inkCopy = () => '<canvas class="ink still" id="ink-copy" role="img" aria-label="Lo que has escrito con el lápiz"></canvas>';
+
+function inkSegment(ctx, s, i) {
+  const from = Math.max(0, i - 3);
+  ctx.lineWidth = 1.2 + 2.6 * s[i + 2];
+  ctx.beginPath(); ctx.moveTo(s[from], s[from + 1]); ctx.lineTo(s[i], s[i + 1]); ctx.stroke();
+}
+function inkPaint(canvas, strokes, height) {
+  const width = canvas.clientWidth; if (!width) return null;
+  const scale = width / INK_W, dpr = window.devicePixelRatio || 1;
+  canvas.style.height = height * scale + 'px';
+  canvas.width = Math.round(width * dpr); canvas.height = Math.round(height * scale * dpr);
+  const ctx = canvas.getContext('2d');
+  ctx.setTransform(scale * dpr, 0, 0, scale * dpr, 0, 0);
+  ctx.lineCap = ctx.lineJoin = 'round'; ctx.strokeStyle = '#14202e';
+  for (const s of strokes) for (let i = 0; i < s.length; i += 3) inkSegment(ctx, s, i);
+  return ctx;
+}
+function inkWatch(canvas, paint) {
+  let width = 0;
+  new ResizeObserver(() => { if (canvas.clientWidth && canvas.clientWidth !== width) { width = canvas.clientWidth; paint(); } }).observe(canvas);
+  paint();
+}
+function inkStill(ink) {
+  const canvas = view.querySelector('#ink-copy'); if (!canvas) return;
+  let bottom = 0;
+  for (const s of ink.S) for (let i = 1; i < s.length; i += 3) bottom = Math.max(bottom, s[i]);
+  inkWatch(canvas, () => inkPaint(canvas, ink.S, Math.min(ink.H, Math.max(80, bottom + 24))));
+}
+// Distancia del punto p al segmento a-b, para que la goma quite el trazo aunque pase entre dos puntos.
+function inkDistance(px, py, ax, ay, bx, by) {
+  const dx = bx - ax, dy = by - ay, len = dx * dx + dy * dy;
+  const t = len ? Math.max(0, Math.min(1, ((px - ax) * dx + (py - ay) * dy) / len)) : 0;
+  return Math.hypot(px - ax - t * dx, py - ay - t * dy);
+}
+function inkHit(s, x, y, radius) {
+  for (let i = 0; i < s.length; i += 3) { const a = Math.max(0, i - 3); if (inkDistance(x, y, s[a], s[a + 1], s[i], s[i + 1]) <= radius) return true; }
+  return false;
+}
+
+function inkEdit(draft, changed) {
+  const canvas = view.querySelector('#ink'), tool = id => view.querySelector('#ink-' + id);
+  const ink = draft.Ink || (draft.Ink = { H: INK_H, S: [] });
+  const past = [];
+  let ctx, erasing = false, active = null, stroke = null, before = null, rubbed = null, penAt = 0;
+  const paint = () => { ctx = inkPaint(canvas, ink.S, ink.H) || ctx; };
+  const sync = () => {
+    tool('undo').disabled = !past.length && !ink.S.length; tool('clear').disabled = !ink.S.length;
+    tool('pen').setAttribute('aria-pressed', !erasing); tool('eraser').setAttribute('aria-pressed', erasing);
+    changed();
+  };
+  const commit = () => { sync(); return save(); };
+  const put = ev => {
+    const box = canvas.getBoundingClientRect(), k = INK_W / box.width;
+    const x = Math.round((ev.clientX - box.left) * k * 10) / 10, y = Math.round((ev.clientY - box.top) * k * 10) / 10;
+    if (erasing) {
+      // La goma recorre también lo que hay entre dos posiciones, por si el lápiz va rápido.
+      const [fx, fy] = rubbed || [x, y], steps = Math.max(1, Math.ceil(Math.hypot(x - fx, y - fy) / 6));
+      let left = ink.S;
+      for (let i = 1; i <= steps; i++) left = left.filter(s => !inkHit(s, fx + (x - fx) * i / steps, fy + (y - fy) * i / steps, 10));
+      rubbed = [x, y];
+      if (left.length !== ink.S.length) { ink.S = left; paint(); }
+      return;
+    }
+    const n = stroke.length;
+    if (n && Math.hypot(x - stroke[n - 3], y - stroke[n - 2]) < .6) return;
+    stroke.push(x, y, Math.round((ev.pressure || .5) * 100) / 100);
+    inkSegment(ctx, stroke, n);
+  };
+  // Escriben el lápiz (y el ratón, en el PC). El dedo y la palma no pintan: el dedo desplaza la página.
+  canvas.addEventListener('pointerdown', ev => {
+    if (ev.pointerType === 'touch' || ev.button !== 0 || active !== null) return;
+    ev.preventDefault(); active = ev.pointerId; penAt = Date.now(); before = ink.S; rubbed = null; stroke = erasing ? null : [];
+    try { canvas.setPointerCapture(ev.pointerId); } catch { /* sin captura también se puede escribir */ }
+    put(ev);
+  });
+  canvas.addEventListener('pointermove', ev => {
+    if (ev.pointerId !== active) return;
+    penAt = Date.now();
+    const all = ev.getCoalescedEvents ? ev.getCoalescedEvents() : [];
+    (all.length ? all : [ev]).forEach(put);
+  });
+  const end = guard(async ev => {
+    if (ev.pointerId !== active) return;
+    active = null; penAt = Date.now();
+    if (stroke && stroke.length) ink.S = ink.S.concat([stroke]);
+    stroke = null;
+    if (ink.S !== before) { past.push(before); await commit(); }
+  });
+  canvas.addEventListener('pointerup', end); canvas.addEventListener('pointercancel', end);
+  // Safari no separa lápiz y dedo en touch-action: hay que frenar aquí el desplazamiento del lápiz y el de la palma mientras se escribe.
+  const hold = ev => {
+    const pen = Array.from(ev.changedTouches).some(t => t.touchType === 'stylus');
+    if (ev.cancelable && (pen || active !== null || Date.now() - penAt < 1000)) ev.preventDefault();
+  };
+  canvas.addEventListener('touchstart', hold, { passive: false }); canvas.addEventListener('touchmove', hold, { passive: false });
+  canvas.addEventListener('contextmenu', ev => ev.preventDefault());
+
+  const click = (id, fn) => tool(id).addEventListener('click', guard(fn));
+  click('pen', () => { erasing = false; sync(); });
+  click('eraser', () => { erasing = true; sync(); });
+  click('undo', () => { ink.S = past.length ? past.pop() : ink.S.slice(0, -1); paint(); return commit(); });
+  click('clear', () => { past.push(ink.S); ink.S = []; paint(); return commit(); });
+  click('more', () => { ink.H += INK_MORE; paint(); return commit(); });
+  inkWatch(canvas, paint); sync();
+}
+
 function home() {
   document.getElementById('today').textContent = longDay(today());
   const s = state.snap;
@@ -239,7 +358,8 @@ function recall(r) {
   const draft = draftOf(r);
   if (draft.Revealed) return compare(r);
   let html = recallHeader(r)
-    + `<textarea id="answer" aria-label="Tu recuerdo de la fórmula" placeholder="Escribe aquí, o hazlo en papel y marca la casilla">${esc(draft.Response)}</textarea>`
+    + '<p class="muted">Escríbela aquí con el lápiz, o en papel y marca la casilla.</p>' + inkPad()
+    + `<details ${draft.Response ? 'open' : ''}><summary class="muted">Prefiero teclearla</summary><textarea id="answer" aria-label="Tu recuerdo de la fórmula">${esc(draft.Response)}</textarea></details>`
     + `<label class="check"><input type="checkbox" id="paper" ${draft.OnPaper ? 'checked' : ''}> Lo he intentado en papel (también si no la recordé)</label>`
     + '<p class="error-box" id="problem"></p>'
     + button('reveal', 'COMPARAR CON LA REFERENCIA', 'primary')
@@ -248,7 +368,7 @@ function recall(r) {
   show(html, {
     reveal: async () => {
       keep(draft);
-      if (!draft.OnPaper && !draft.Response.trim()) { view.querySelector('#problem').textContent = 'Intenta recordarla primero. Puedes escribir «no la recuerdo».'; return; }
+      if (!hasInk(draft.Ink) && !draft.OnPaper && !draft.Response.trim()) { view.querySelector('#problem').textContent = 'Intenta recordarla primero. Si no te sale, escribe «no la recuerdo».'; return; }
       draft.Revealed = true; await save(); compare(r);
     },
     help: async () => { keep(draft); draft.Help = true; await save(); recall(r); },
@@ -258,6 +378,7 @@ function recall(r) {
   let timer;
   const autosave = () => { keep(draft); clearTimeout(timer); timer = setTimeout(save, 400); };
   answer.addEventListener('input', autosave); paper.addEventListener('change', autosave);
+  inkEdit(draft, () => {});
 }
 function keep(draft) {
   const answer = view.querySelector('#answer'), paper = view.querySelector('#paper');
@@ -267,7 +388,8 @@ function keep(draft) {
 function compare(r) {
   const draft = draftOf(r);
   let html = recallHeader(r)
-    + `<div class="note"><strong>Tu respuesta</strong> · ${draft.OnPaper ? 'Intento en papel. ' : ''}${esc(draft.Response)}</div>`
+    + (hasInk(draft.Ink) ? '<h2>Tu respuesta</h2>' + inkCopy() : '')
+    + (draft.OnPaper || draft.Response.trim() ? `<div class="note"><strong>Tu respuesta</strong> · ${draft.OnPaper ? 'Intento en papel. ' : ''}${esc(draft.Response)}</div>` : '')
     + '<h2>Referencia</h2>' + reference(r.f)
     + (draft.Help ? '<div class="note bad">Has consultado la referencia: este intento cuenta con ayuda.</div>' : '')
     + '<h2>Autoevaluación</h2><p class="muted">Compara la expresión, las hipótesis y el razonamiento. Tu valoración se guarda tal cual: la Torre no comprueba equivalencias algebraicas ni lo que hiciste en papel. Si la recordaste en parte o fallaste, marca qué tipo de error fue.</p>'
@@ -286,11 +408,12 @@ function compare(r) {
         : 'Marca al menos un tipo de error.';
       return;
     }
-    state.events.push({ Id: uid(), Type: 'REVIEW', At: new Date().toISOString(), Key: r.key, Response: draft.Response, OnPaper: draft.OnPaper, Help: draft.Help, Errors: errors.slice(), Rating: rating, ApplicationRating: draft.ApplicationRating });
+    state.events.push({ Id: uid(), Type: 'REVIEW', At: new Date().toISOString(), Key: r.key, Response: draft.Response, OnPaper: draft.OnPaper || hasInk(draft.Ink), Help: draft.Help, Errors: errors.slice(), Rating: rating, ApplicationRating: draft.ApplicationRating });
     delete state.drafts[r.key]; await save(); result(r, rating, draft.Help);
   };
   show(html, { full: finish('COMPLETA'), part: finish('PARCIAL'), fail: finish('FALLO'), later: async () => { await save(); home(); } });
-  view.querySelectorAll('.chip').forEach(chip => chip.addEventListener('click', async () => {
+  if (hasInk(draft.Ink)) inkStill(draft.Ink);
+  view.querySelectorAll('#errors .chip').forEach(chip => chip.addEventListener('click', async () => {
     const e = chip.dataset.error, on = !draft.Errors.includes(e);
     draft.Errors = on ? draft.Errors.concat(e) : draft.Errors.filter(x => x !== e);
     chip.setAttribute('aria-pressed', on); await save();
@@ -317,17 +440,19 @@ function sheet(h) {
   if (h.Failed.includes(f.Formula.Id)) html += '<div class="note bad">La fallaste en la hoja anterior.</div>';
   const handlers = { later: async () => { await save(); home(); } };
   if (!d.Revealed) {
-    html += '<div class="note">Escríbela en papel o en el iPad, con sus condiciones. Después compárala con la original. Si no la recuerdas, compárala igualmente.</div>'
+    html += '<p class="muted">Escríbela aquí con el lápiz o en papel, con sus condiciones. Después compárala con la original. Si no la recuerdas, compárala igualmente.</p>' + inkPad()
       + button('reveal', 'LA HE ESCRITO EN PAPEL · COMPARAR', 'primary');
     handlers.reveal = async () => { d.Revealed = true; await save(); sheet(h); };
   } else {
-    html += '<p>Tu intento, en papel o en el iPad. Compáralo con la original:</p>' + reference(f)
+    html += (hasInk(d.Ink) ? '<h2>Tu respuesta</h2>' + inkCopy() + '<h2>Original</h2>' : '<p>Compara lo que has escrito en papel con la original:</p>') + reference(f)
       + button('full', 'La recordé completa', 'primary') + button('part', 'La recordé en parte') + button('fail', 'No la recordé o me equivoqué');
-    const rate = rating => async () => { d.Ratings.push({ FormulaId: f.Formula.Id, Rating: rating }); d.Index++; d.Revealed = false; await save(); sheet(h); };
+    const rate = rating => async () => { d.Ratings.push({ FormulaId: f.Formula.Id, Rating: rating }); d.Index++; d.Revealed = false; delete d.Ink; await save(); sheet(h); };
     handlers.full = rate('COMPLETA'); handlers.part = rate('PARCIAL'); handlers.fail = rate('FALLO');
   }
   html += button('later', 'Guardar y volver a Hoy', 'quiet');
   show(html, handlers);
+  if (d.Revealed) { if (hasInk(d.Ink)) inkStill(d.Ink); }
+  else inkEdit(d, () => { view.querySelector('#reveal').textContent = hasInk(d.Ink) ? 'COMPARAR CON LA ORIGINAL' : 'LA HE ESCRITO EN PAPEL · COMPARAR'; });
 }
 
 async function sheetEnd(h, d) {

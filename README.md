@@ -2,7 +2,7 @@
 
 Esta es la app del iPad para La Torre del Éter. Sirve para la Cámara de Runas: las **hojas de Runas por tema** (desde la Torre 0.10.62), el estudio libre de fórmulas del catálogo y los repasos de las Runas sueltas que aún tengan fecha propia.
 
-En una hoja, la app te enseña las Runas del tema una tras otra. Escribes cada una en papel o en el iPad, la comparas con el recorte original y te autoevalúas. Las que fallaste la vez anterior salen marcadas. Al terminar, la hoja entera queda como un solo intento, y la Torre del PC la reprograma igual que si la hubieras hecho allí.
+En una hoja, la app te enseña las Runas del tema una tras otra. Escribes cada una con el Apple Pencil en el lienzo de la app, o en papel, la comparas con el recorte original y te autoevalúas. Lo escrito se guarda en el iPad mientras la Runa está a medias y se borra al valorarla; no pasa al PC. Las que fallaste la vez anterior salen marcadas. Al terminar, la hoja entera queda como un solo intento, y la Torre del PC la reprograma igual que si la hubieras hecho allí.
 
 No lleva contenido de estudio. Las fórmulas, los recortes y tu progreso solo viajan en `estado.json`, por tu Google Drive.
 

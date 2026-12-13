@@ -75,5 +75,16 @@ select { width: 100%; min-height: 48px; font: inherit; color: var(--text); backg
 .chip { min-height: 44px; padding: 8px 14px; font: inherit; font-size: 16px; color: var(--silver); background: var(--graphite); border: 1px solid var(--line); border-radius: 22px; cursor: pointer; }
 .chip[aria-pressed="true"] { background: #4a3b63; border-color: var(--amethyst); color: var(--text); }
 
+.ink-tools { display: flex; flex-wrap: wrap; gap: 8px; margin: 0 0 8px; }
+.ink-tools .chip { -webkit-user-select: none; user-select: none; touch-action: manipulation; }
+.ink-tools .chip:disabled { opacity: .45; cursor: default; }
+canvas.ink {
+  display: block; width: 100%; margin: 0 0 14px; background: #fff; border-radius: 8px; cursor: crosshair;
+  touch-action: pan-y pinch-zoom; -webkit-user-select: none; user-select: none; -webkit-touch-callout: none; -webkit-tap-highlight-color: transparent;
+}
+canvas.still { cursor: default; }
+details { margin: 0 0 12px; }
+summary { min-height: 44px; padding: 8px 0; cursor: pointer; }
+
 .tag { display: inline-block; font-size: 13px; padding: 1px 8px; border-radius: 10px; border: 1px solid var(--line); color: var(--mist); margin-right: 6px; }
 .error-box { color: var(--crimson); min-height: 1em; margin: 0 0 10px; }
