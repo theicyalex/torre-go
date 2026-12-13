@@ -1,4 +1,4 @@
-# Torre de bolsillo
+# La Torre Go
 
 Esta es la app del iPad para La Torre del Éter. Sirve para la Cámara de Runas: las **hojas de Runas por tema** (desde la Torre 0.10.62), el estudio libre de fórmulas del catálogo y los repasos de las Runas sueltas que aún tengan fecha propia.
 

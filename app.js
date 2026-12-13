@@ -1,4 +1,4 @@
-// Torre de bolsillo · app del iPad para La Torre del Éter.
+// La Torre Go (antes, Torre de bolsillo) · app del iPad para La Torre del Éter.
 // La Torre del PC manda: deja estado.json en Google Drive (La Torre iPad) y aquí solo se registran intentos.
 // Los intentos vuelven al PC como intentos-*.json; la Torre los aplica con sus reglas, una sola vez y en orden.
 'use strict';
@@ -560,10 +560,10 @@ function retoResult(r, event, next) {
 }
 
 // ---------- Sincronización automática con Drive ----------
-// Permiso «drive.file»: la app solo ve los archivos que crea ella. Crea la carpeta «Torre de bolsillo» con un estado.json vacío, que la
+// Permiso «drive.file»: la app solo ve los archivos que crea ella. Crea la carpeta «La Torre Go» con un estado.json vacío, que la
 // Torre del PC rellena, y deja ahí tus intentos. El identificador de cliente es público por diseño: no da acceso a nada por sí solo.
 let googleClient = '';
-const CLOUD_FOLDER = 'Torre de bolsillo', DRIVE_SCOPE = 'https://www.googleapis.com/auth/drive.file', BATCH_LIMIT = 4000000;
+const CLOUD_FOLDER = 'La Torre Go', DRIVE_SCOPE = 'https://www.googleapis.com/auth/drive.file', BATCH_LIMIT = 4000000;
 const cloud = Object.assign({ on: false, token: null, until: 0, folder: null, file: null, md5: null, ask: null, askAt: 0, silent: true, lastOk: null }, (() => { try { return JSON.parse(localStorage.getItem('torre-cloud')) || {}; } catch { return {}; } })());
 const sync = { running: false, tried: 0, failed: false, text: '', ready: null };
 const keepCloud = () => localStorage.setItem('torre-cloud', JSON.stringify(cloud));
