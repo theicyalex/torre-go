@@ -6,6 +6,8 @@ En una hoja, la app te enseña las Runas del tema una tras otra. Escribes cada u
 
 Desde la Torre 0.10.118 también se resuelven aquí los **problemas básicos** y los repasos de sus Ecos: enunciado, botón «EMPEZAR», hojas para escribir con cronómetro, corrección en carmesí sobre lo escrito y resultado. Cada intento vuelve al PC con su tiempo y su letra, y la Torre lo añade a un cuaderno en PDF por tema (`Opos › La Torre iPad › Cuaderno de problemas`).
 
+Desde la Torre 0.10.119 también están los **retos de test** de los apartados abiertos y los Ecos de sus preguntas.
+
 No lleva contenido de estudio. Las fórmulas, los recortes y tu progreso solo viajan en `estado.json`, por tu Google Drive.
 
 ## Uso
