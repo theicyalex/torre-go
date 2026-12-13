@@ -1,31 +1,25 @@
 # La Torre Go
 
-Esta es la app del iPad para La Torre del Éter. Sirve para la Cámara de Runas: las **hojas de Runas por tema** (desde la Torre 0.10.62), el estudio libre de fórmulas del catálogo y los repasos de las Runas sueltas que aún tengan fecha propia.
+App estática para estudiar con el iPad, sincronizada con La Torre del Éter del PC. HTML, CSS y JavaScript, sin compilación. Se publica con GitHub Pages.
 
-En una hoja, la app te enseña las Runas del tema una tras otra. Escribes cada una con el Apple Pencil en el lienzo de la app, o en papel (un toque con dos dedos deshace, y si dejas el lápiz quieto al final de un trazo se convierte en recta), la comparas con el recorte original y te autoevalúas. Lo escrito se guarda en el iPad mientras la Runa está a medias y se borra al valorarla; no pasa al PC. Las que fallaste la vez anterior salen marcadas. Al terminar, la hoja entera queda como un solo intento, y la Torre del PC la reprograma igual que si la hubieras hecho allí.
+## Interfaz
 
-Desde la Torre 0.10.118 también se resuelven aquí los **problemas básicos** y los repasos de sus Ecos: enunciado, botón «EMPEZAR», hojas para escribir con cronómetro, corrección en carmesí sobre lo escrito y resultado. Cada intento vuelve al PC con su tiempo y su letra, y la Torre lo añade a un cuaderno en PDF por tema (`Opos › La Torre iPad › Cuaderno de problemas`).
+«Hoy» muestra el plan enviado por el PC, el progreso de sus tareas, la siguiente actividad y el resto de la jornada. Los accesos permanentes son Hoy, Práctica, Biblioteca y Clases. El diseño usa JetBrains Mono, iconos pixelados y una esfera armilar.
 
-Desde la Torre 0.10.119 también están los **retos de test** de los apartados abiertos y los Ecos de sus preguntas.
+El plan completo conserva tareas, identidades, orden, fechas, bloques, minutos previstos, tramos de clase, cumplimiento, tareas desplazadas y extra. Las tareas extra no cuentan como obligación de hoy. Los días futuros son una previsión del último estado recibido: el iPad no recalcula la cascada del PC.
 
-No lleva contenido de estudio. Las fórmulas, los recortes y tu progreso solo viajan en `estado.json`, por tu Google Drive.
+Biblioteca y Clases abren los documentos y vídeos en Google Drive; requieren conexión y permiso para esos archivos. Las aclaraciones incluidas en el estado se pueden leer sin conexión. Al volver de Drive se puede registrar el tiempo y dar una clase por vista.
 
-## Uso
+## Sincronización
 
-1. **Al empezar en el iPad:** en la app, «Cargar estado» y eliges `Google Drive › Mi unidad › Opos › La Torre iPad › estado.json`. La Torre del PC lo actualiza cada vez que se abre o se cierra.
-2. **Cuando termines:** «Guardar intentos en Drive», luego «Guardar en Archivos» y la carpeta `Opos › La Torre iPad`.
-3. **En el PC:** abre la Torre o pulsa «Sincronizar con el iPad» en el Archivo de Runas.
+En «Hoy», abre «Sincronización y estado» para conectar con Drive, cargar estado.json o guardar los registros a mano. Los archivos manuales van en Google Drive › Mi unidad › Opos › La Torre iPad. Los registros y la escritura permanecen en IndexedDB hasta recibir confirmación del PC.
 
-## Instalar en el iPad
+El plan completo y las marcas de cumplimiento requieren la Torre del PC 0.10.125 o posterior. Los estados anteriores siguen permitiendo Práctica, Biblioteca y Clases según su contenido. Una marca del plan es una declaración de cumplimiento: no acredita dominio ni concede sellos. El PC valida e incorpora cada registro una sola vez. Las tareas hechas a través de la práctica se confirman con las reglas existentes al sincronizar.
 
-1. Abre la dirección de la app en Safari.
-2. Pulsa Compartir y luego «Añadir a pantalla de inicio».
-3. Desde entonces funciona sin conexión. Los datos se guardan en el propio iPad.
+## Publicación
 
-## Publicar cambios
-
-La app es estática (HTML, CSS y JS), sin compilar. Al cambiar un archivo, sube `VERSION` en `sw.js` para que el iPad recoja la versión nueva.
+Publicar únicamente los archivos de esta app y los recursos de interfaz. No incluir estado.json, intentos, materiales de estudio ni datos personales. Al cambiar recursos, actualizar VERSION y FILES en sw.js. La aplicación y sus fuentes se guardan para uso sin conexión; los enlaces de Drive necesitan red.
 
 ## Créditos
 
-Fuente VT323 (SIL Open Font License, ver `OFL-VT323.txt`).
+JetBrains Mono: SIL Open Font License, ver OFL-JetBrainsMono.txt. VT323, conservada por compatibilidad: SIL Open Font License, ver OFL-VT323.txt. Iconos y esfera armilar: colección de pixel art de La Torre del Éter.

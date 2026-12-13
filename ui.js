@@ -1,0 +1,135 @@
+// Presentación y navegación. Las reglas de estudio siguen en app.js y en la Torre del PC.
+'use strict';
+let uiSection = 'home';
+const uiIcon = name => `<img class="pixel-icon" src="assets/${name}.png" alt="">`;
+function uiNav(section) {
+  if (section) uiSection = section;
+  const nav = document.getElementById('main-nav'); if (!nav) return;
+  nav.hidden = !state.snap;
+  const routes = [['home', 'Hoy', 'home', home], ['practice', 'Práctica', 'notebook', () => practice()], ['library', 'Biblioteca', 'folder', library], ['lessons', 'Clases', 'play', lessonList]];
+  nav.innerHTML = routes.map(([key, text, icon]) => `<button type="button" data-nav="${key}" ${key === uiSection ? 'aria-current="page"' : ''}>${uiIcon(icon)}<span>${text}</span></button>`).join('');
+  routes.forEach(([key, , , fn]) => nav.querySelector(`[data-nav="${key}"]`).addEventListener('click', guard(fn)));
+}
+const uiPlan = () => state.snap && state.snap.Plan;
+const uiDay = date => uiPlan() && uiPlan().Days.find(d => d.Date === date);
+function uiTaskDone(t) {
+  const local = state.events.filter(e => e.Type === 'PLAN' && e.Day === t.Plan && e.Key === t.Id).slice(-1)[0];
+  return local ? local.Response === 'DONE' : t.Done;
+}
+const uiPendingMark = t => state.events.some(e => e.Type === 'PLAN' && e.Day === t.Plan && e.Key === t.Id);
+const uiTaskIcon = t => t.Kind === 'ORACLE' ? 'play' : t.Kind === 'RUNES' ? 'rune' : t.Kind === 'REVIEW' ? 'seal' : (t.Item || '').startsWith('L:') ? 'folder' : 'notebook';
+const uiMeta = t => [t.Block, t.Start, t.Minutes ? t.Minutes + ' min previstos' : '', t.Section === 'PENDIENTE' ? 'De un día anterior' : t.Section === 'ADELANTADO' ? 'Adelantada' : ''].filter(Boolean).map(esc).join(' · ');
+function uiTaskRow(t, id) {
+  const done = uiTaskDone(t);
+  return `<button type="button" class="task-row ${done ? 'done' : ''}" id="${id}">${uiIcon(done ? 'check' : uiTaskIcon(t))}<span class="task-text"><strong>${esc(t.Title)}</strong><small>${uiMeta(t)}</small></span><span class="task-status">${uiPendingMark(t) ? (done ? 'HECHA · POR SINCRONIZAR' : 'POR SINCRONIZAR') : done ? 'HECHA' : 'PENDIENTE'}</span></button>`;
+}
+function uiNotices(handlers) {
+  let html = state.notices.map(n => `<div class="note bad"><strong>Hay un registro que el PC no ha incorporado</strong><br>${esc(n.what)}: ${esc(n.reason)}</div>`).join('');
+  if (state.notices.length) { html += button('clear-notices', 'Entendido, quitar estos avisos', 'quiet'); handlers['clear-notices'] = async () => { state.notices = []; await save(); home(); }; }
+  return html;
+}
+function renderToday() {
+  const handlers = { settings: syncScreen, load: pick, practice: () => practice(), plan: () => planScreen() };
+  const s = state.snap;
+  let html = `<div class="home-intro"><div><p class="eyebrow">${esc(longDay(today()))}</p><h1>Hoy en la Torre</h1><p class="muted">Tu jornada, paso a paso.</p></div><img class="science" src="assets/armillary.png" alt="Esfera armilar en pixel art"></div>`;
+  html += uiNotices(handlers);
+  if (!s) {
+    html += '<section class="home-panel"><h2>Bienvenido a la Torre</h2><p class="muted">Conecta con Drive para recibir tu plan, tus materiales y tu progreso del PC.</p>' + cloudHome(handlers)
+      + '<details><summary>Cargar el estado a mano</summary><p class="muted">Elige estado.json de Google Drive › Mi unidad › Opos › La Torre iPad.</p>' + button('load', 'Cargar estado') + '</details></section>';
+    show(html, handlers); document.body.classList.add('dashboard'); uiNav('home'); return;
+  }
+  const age = Math.round((parseDay(today()) - parseDay(isoDay(new Date(s.GeneratedAt)))) / 86400000);
+  if (age >= 2) html += `<div class="note warn">Este estado es del ${esc(longDay(isoDay(new Date(s.GeneratedAt))))}. Sincroniza para recibir los cambios del PC.</div>`;
+  if (state.drafts.reading) { html += button('reading', 'Has vuelto de Drive · terminar lo que abriste', 'primary'); handlers.reading = reading; }
+  const day = uiDay(today());
+  if (day) {
+    const tasks = day.Tasks, done = tasks.filter(uiTaskDone), left = tasks.filter(t => !uiTaskDone(t));
+    const percent = tasks.length ? Math.round(done.length / tasks.length * 100) : 0;
+    html += `<section class="home-panel"><div class="plan-heading"><h2>Tu plan de hoy</h2><span>${done.length} de ${tasks.length} tareas</span></div>`
+      + (tasks.length ? `<div class="pixel-progress" role="progressbar" aria-label="Tareas hechas del plan de hoy" aria-valuemin="0" aria-valuemax="${tasks.length}" aria-valuenow="${done.length}"><span style="width:${percent}%"></span></div>` : '')
+      + `<p class="muted small">${tasks.length ? left.length ? 'Al terminar estas tareas, habrás completado tu jornada.' : 'Jornada completada. Ya has terminado tu plan de hoy.' : day.Rest || isRest(today()) ? 'Hoy es día de descanso.' : 'No hay tareas previstas para hoy.'}</p>`
+      + (uiPlan().GeneratedDay !== today() ? '<p class="muted small">Previsión del último estado. Sincroniza para actualizar la distribución de tareas.</p>' : '') + '</section>';
+    if (day.Note) html += `<p class="muted small day-note">${esc(day.Note)}</p>`;
+    if (left.length) {
+      const next = left[0]; handlers.next = () => planTask(next);
+      html += `<section class="home-panel next-task"><p class="eyebrow">${uiIcon('play')} SIGUIENTE ACTIVIDAD</p><h2>${esc(next.Title)}</h2><p class="muted">${uiMeta(next)}</p><div class="next-actions"><span class="muted small">${esc(next.Technique || 'A tu ritmo, según el plan del PC.')}</span>${button('next', 'Continuar →', 'primary')}</div></section>`;
+    }
+    if (left.length > 1 || done.length) {
+      html += '<h2 class="section-heading">El resto de tu jornada</h2><section class="home-panel task-list">';
+      left.slice(1).concat(done).forEach((t, i) => { const id = 'today-task-' + i; html += uiTaskRow(t, id); handlers[id] = () => planTask(t); });
+      html += '</section>';
+    }
+    if (day.Moved.length || day.Extra.length) html += `<p class="muted small">${day.Moved.length ? day.Moved.length + ' tareas pasan a otro día. ' : ''}${day.Extra.length ? day.Extra.length + ' tareas extra quedan fuera de la jornada. ' : ''}Puedes consultarlas en el plan completo.</p>`;
+    html += button('plan', 'Ver el plan completo', 'quiet');
+  } else {
+    html += '<section class="home-panel"><h2>Tu plan</h2><p class="muted">' + (uiPlan() ? 'No hay un día previsto para esta fecha en el estado recibido.' : 'Este estado todavía no incluye el plan. Sincroniza con la nueva Torre del PC para recibirlo.') + '</p>' + button('settings', 'Sincronizar con el PC') + '</section>';
+    html += '<section class="home-panel next-task"><p class="eyebrow">' + uiIcon('notebook') + ' PARA CONTINUAR</p><h2>Tu práctica está disponible</h2><p class="muted">Accede a tus problemas, Runas, test y sellos.</p>' + button('practice', 'Abrir Práctica →', 'primary') + '</section>';
+    if (uiPlan()) html += button('plan', 'Ver el plan completo', 'quiet');
+  }
+  html += `<button type="button" id="sync-settings" class="sync-status">${uiIcon('gear')}<span>${esc(sync.text || (navigator.onLine === false ? 'Sin conexión · guardado en este iPad' : state.events.length ? 'Hay registros pendientes de confirmar en el PC' : 'Sincronización y estado'))}</span></button>`;
+  handlers['sync-settings'] = syncScreen;
+  show(html, handlers); document.body.classList.add('dashboard'); uiNav('home');
+}
+function syncScreen() {
+  const handlers = { load: pick, export: exportEvents, back: home };
+  let html = '<h1>Sincronización</h1>' + cloudHome(handlers);
+  if (state.snap) html += `<p class="muted small">Estado del PC: ${esc(new Date(state.snap.GeneratedAt).toLocaleString('es-ES'))}</p>`;
+  html += `<p>${state.events.length ? 'Tienes registros guardados en el iPad pendientes de confirmar en el PC.' : 'No hay registros pendientes.'}</p>`;
+  if (state.events.length) html += button('export', 'Guardar registros a mano') + '<p class="muted small">Guárdalos en Google Drive › Mi unidad › Opos › La Torre iPad. No se borran hasta recibir la confirmación del PC.</p>';
+  html += button('load', 'Cargar estado nuevo') + button('back', 'Volver a Hoy', 'quiet');
+  show(html, handlers);
+}
+function planScreen(date = today()) {
+  const plan = uiPlan(); if (!plan) return home();
+  const day = uiDay(date), handlers = { back: home };
+  let html = '<h1>Plan completo</h1><p class="muted">El plan lo organiza la Torre del PC. Los días futuros son una previsión hasta la próxima sincronización.</p><label for="plan-date">Día del plan</label><select id="plan-date">'
+    + plan.Days.map(d => `<option value="${esc(d.Date)}" ${d.Date === date ? 'selected' : ''}>${esc(longDay(d.Date))}</option>`).join('') + '</select>';
+  if (day) {
+    if (day.Note) html += `<p class="muted">${esc(day.Note)}</p>`;
+    if (day.Minimum) html += `<div class="note">Mínimo del día: ${esc(day.Minimum)}</div>`;
+    html += '<section class="home-panel task-list">';
+    day.Tasks.forEach((t, i) => { const id = 'plan-task-' + i; html += uiTaskRow(t, id); handlers[id] = () => planTask(t, date); });
+    html += day.Tasks.length ? '</section>' : '<p class="muted">No hay tareas previstas.</p></section>';
+    if (day.Moved.length) html += '<details><summary>Pasan a otro día · ' + day.Moved.length + '</summary>' + day.Moved.map(m => `<p class="muted small">${esc(longDay(m.To))} · ${esc(m.Task.Title)}</p>`).join('') + '</details>';
+    if (day.Extra.length) { html += '<details><summary>Extra · fuera de la jornada · ' + day.Extra.length + '</summary>'; day.Extra.forEach((t, i) => { const id = 'extra-task-' + i; html += uiTaskRow(t, id); handlers[id] = () => planTask(t, date); }); html += '</details>'; }
+  }
+  show(html + button('back', 'Volver a Hoy', 'quiet'), handlers); uiNav('home');
+  view.querySelector('#plan-date').addEventListener('change', e => planScreen(e.target.value));
+}
+function planTask(t, date = today()) {
+  const done = uiTaskDone(t), handlers = { back: () => date === today() ? home() : planScreen(date) };
+  let html = `<h1>${esc(t.Title)}</h1><p class="muted">${uiMeta(t)}</p>` + (t.Technique ? `<div class="note">${esc(t.Technique)}</div>` : '');
+  const actions = [];
+  if (t.Kind === 'ORACLE') {
+    if (t.ClassToMs > t.ClassFromMs) html += `<p class="muted">Tramo previsto de la grabación: ${clockText(t.ClassFromMs)}–${clockText(t.ClassToMs)}.</p>`;
+    const cs = lessons().filter(c => t.ClassIds.includes(c.Class));
+    html += cs.length ? cs.map(lessonButton).join('') : '<p class="muted">Esta clase aún no está en la biblioteca del estado. Sincroniza para recibir su enlace.</p>';
+  }
+  const item = t.Item || '', match = item.match(/^S:RETO:([A-Z]+-\d+):(A\d+)$/), law = item.match(/^L:(\d+)(:antes)?$/);
+  if (match) {
+    const next = () => retos().filter(r => r.Topic === 'AEMET2026-' + match[1] && r.Apartado === match[2] && r.Kind === 'NUEVO' && retoReady(r));
+    if (next().length) actions.push(['open', 'Abrir los retos del apartado', () => { const first = next()[0]; return first.Read ? reto(next) : retoIntro(first, next().length, next); }]);
+  } else if (law || item === 'L:reto') {
+    const unit = law ? Number(law[1]) : LEG_RETO, before = !!(law && law[2]), list = law ? legTest(unit, before) : legReto();
+    if (list.length) actions.push(['open', 'Abrir el test de Legislación', () => legStart(unit, before, t.Title, list)]);
+  } else if (t.Kind === 'RUNES') actions.push(['open', 'Abrir las Runas', () => practice('Runas')]);
+  else if (t.Kind === 'REVIEW') actions.push(['open', 'Abrir los repasos', () => practice('Repasos')]);
+  else if (t.Kind === 'TRANSFER') actions.push(['open', 'Abrir el taller', () => reto(() => retos().filter(r => r.Kind === 'TALLER' && retoReady(r)))]);
+  else if (['BANK', 'PROBLEMS', 'PRACTICE'].includes(t.Kind) || /^(A:NUCLEO:|P:AEMET2026-)/.test(item)) {
+    const topic = t.Topics.find(x => problems().some(p => p.Topic === x));
+    actions.push(['open', 'Abrir los problemas', () => topic ? problemTopic(topic) : practice('Problemas')]);
+  }
+  const topic = t.Topics.find(x => shelves().some(s => s.Topic === x));
+  if (topic) actions.push(['materials', 'Consultar los materiales del tema', () => shelf(topic)]);
+  if (t.Url && /^https:\/\/(?:www\.)?tecadoposiciones\.com(?:\/|$)/i.test(t.Url)) html += `<a class="action" target="_blank" rel="noopener" href="${esc(t.Url)}">Abrir en TECAD</a>`;
+  for (const [id, label, fn] of actions) { html += button(id, label, id === 'open' ? 'primary' : ''); handlers[id] = fn; }
+  if (!actions.length && t.Kind !== 'ORACLE') html += '<p class="muted">Puedes realizar esta tarea con tus materiales o en la Torre del PC.</p>';
+  html += '<h2>Cumplimiento del plan</h2><p class="muted small">Esta marca registra que has hecho la tarea. No cambia el dominio del tema ni los sellos. La práctica se confirma con sus intentos al sincronizar.</p>'
+    + button('mark-task', done ? 'Desmarcar tarea' : 'Ya he hecho esta tarea', done ? '' : 'primary');
+  handlers['mark-task'] = async () => {
+    if (!confirm(done ? '¿Dejar esta tarea como pendiente?' : '¿Confirmas que has terminado esta tarea del plan?')) return;
+    state.events.push({ Id: uid(), Type: 'PLAN', At: new Date().toISOString(), Day: t.Plan, Key: t.Id, Response: done ? 'OPEN' : 'DONE' });
+    await save(); home();
+  };
+  show(html + button('back', 'Volver', 'quiet'), handlers); wireLinks();
+}

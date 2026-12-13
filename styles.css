@@ -92,6 +92,9 @@ select { width: 100%; min-height: 48px; font: inherit; color: var(--text); backg
 /* Resolver un problema: más ancho y con la barra siempre a mano. */
 body.working main { max-width: 1080px; padding-top: 0; }
 body.working .top { position: static; }
+.sub { display: block; margin-top: 2px; color: var(--mist); font-size: 15px; line-height: 1.4; }
+.note-page { width: 100%; min-height: 70vh; border: 0; border-radius: 10px; background: var(--graphite); }
+body.wide main { max-width: 900px; }
 .workbar { position: sticky; top: 0; z-index: 2; background: var(--night); padding: max(10px, env(safe-area-inset-top)) 0 2px; margin-bottom: 12px; border-bottom: 1px solid var(--line); }
 .workbar .ink-tools { align-items: center; }
 .workbar .what { color: var(--silver); font-size: 16px; }

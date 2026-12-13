@@ -119,7 +119,8 @@ function showWork(html, handlers) {
 }
 function show(html, handlers) {
   const leave = onLeave; onLeave = onHide = null; atHome = false; if (leave) leave();
-  document.body.classList.remove('working');
+  document.body.classList.remove('working', 'wide', 'dashboard');
+  uiNav();
   view.replaceChildren(el(html));
   for (const [id, fn] of Object.entries(handlers || {})) { const node = view.querySelector('#' + id); if (node) node.addEventListener('click', guard(fn)); }
   window.scrollTo(0, 0); view.focus({ preventScroll: true });
@@ -525,7 +526,7 @@ function retosHome(handlers) {
     if (mine[0].Open === false) later += line; else html += line;
     handlers['reto-' + i] = () => { const next = () => retos().filter(r => retoGroup(r) === g && r.Kind === 'NUEVO' && retoReady(r)); return mine[0].Read || state.events.some(e => e.Type === 'RETO' && e.Kind === 'NUEVO' && retoGroup(e) === g) ? reto(next) : retoIntro(mine[0], mine.length, next); };
   });
-  if (workshop.length) { html += button('taller', 'Taller de transferencia · ' + workshop.length + ' preguntas mezcladas, sin decir el tema'); handlers.taller = () => reto(() => retos().filter(r => r.Kind === 'TALLER' && retoReady(r))); }
+  if (workshop.length) { html += button('taller', 'Taller de transferencia · ' + (workshop.length === 1 ? '1 pregunta mezclada' : workshop.length + ' preguntas mezcladas') + ', sin decir el tema'); handlers.taller = () => reto(() => retos().filter(r => r.Kind === 'TALLER' && retoReady(r))); }
   if (later) html += '<details><summary class="muted small">Apartados siguientes · se abren al cerrar el anterior, pero puedes adelantarlos</summary>' + later + '</details>';
   if (!list.length) html += '<p class="muted">No te queda ningún reto.</p>';
   return html;
@@ -936,23 +937,112 @@ async function meterFlush() {
 function finished(item) { if (state.snap && state.snap.Study) state.events.push({ Id: uid(), Type: 'FIN', At: new Date().toISOString(), Key: item }); }
 const answers = () => state.events.filter(e => e.Type !== 'TIME' && e.Type !== 'FIN');
 
+// ---------- Biblioteca y clases (Torre 0.10.124) ----------
+// Los PDF y los vídeos no están en el iPad: se abren en Google Drive. Las fichas de Aclaraciones sí, y se leen sin conexión.
+const shelves = () => (state.snap && state.snap.Library) || [];
+const lessons = () => (state.snap && state.snap.Classes) || [];
+const SUBJECTS = [['FIS', 'Física', 'PHYSICS'], ['MAT', 'Matemáticas', 'MATHEMATICS'], ['MET', 'Meteorología', 'METEOROLOGY'], ['GEN', 'Legislación', 'LEGISLATION']];
+const subjectOf = topic => (SUBJECTS.find(s => topic.includes('-' + s[0] + '-')) || [''])[0];
+const shelfName = topic => { const s = shelves().find(x => x.Topic === topic); return s ? s.Name : topic.replace('AEMET2026-', ''); };
+const SPOILERS = ['PROBLEMAS', 'TEST', 'RESUELTOS', 'RESPUESTAS'];   // tras un aviso: pueden enseñar soluciones
+const lessonSeen = c => c.Seen || state.events.some(e => e.Type === 'CLASS' && e.Key === c.Class);
+const driveLink = (id, what, html, cls = '') => `<a class="action ${cls}" href="https://drive.google.com/file/d/${encodeURIComponent(id)}/view" target="_blank" rel="noopener" data-open="${esc(what)}">${html}</a>`;
+const lessonDay = c => parseDay(c.Day).toLocaleDateString('es-ES', { day: 'numeric', month: 'long' });
+const lessonButton = c => driveLink(c.Id, 'class:' + c.Class, `${lessonSeen(c) ? '<span class="badge new">VISTA</span>' : c.Started ? '<span class="badge repeat">EMPEZADA</span>' : ''}<strong>${esc(lessonDay(c))}</strong> · ${c.Kind === 'THEORY' ? 'teoría' : c.Kind === 'PROBLEMS' ? 'problemas' : c.Kind === 'TEST' ? 'test' : 'repaso'} · ${c.Minutes} min (${Math.round(c.Minutes / (c.Rate || 1))} a ${String(c.Rate || 1).replace('.', ',')}x)<span class="sub">${esc(c.Title)}</span>`);
+
+function libraryHome(handlers) {
+  let html = '';
+  if (shelves().length || lessons().length) {
+    html += '<h2>Biblioteca</h2>';
+    if (shelves().length) { html += button('library', 'Apuntes, formularios y aclaraciones'); handlers.library = () => library(); }
+    if (lessons().length) { html += button('lessons', `Clases grabadas · ${lessons().filter(c => !lessonSeen(c)).length} por ver`); handlers.lessons = () => lessonList(); }
+  }
+  return html;
+}
+const subjectTabs = (now, list) => `<div class="chips" role="toolbar" aria-label="Asignatura">${list.map(s => `<button type="button" class="chip" data-subject="${s[0]}" aria-pressed="${s[0] === now}">${s[1]}</button>`).join('')}</div>`;
+function wireSubjects(fn) { view.querySelectorAll('[data-subject]').forEach(b => b.addEventListener('click', () => { state.drafts['subject'] = b.dataset.subject; save(); fn(); })); }
+// Al abrir algo en Drive queda apuntado, por si al volver quieres contar ese rato o dar la clase por vista.
+function wireLinks() {
+  view.querySelectorAll('[data-open]').forEach(a => a.addEventListener('click', () => {
+    state.drafts['reading'] = { What: a.dataset.open, At: Date.now() }; save(); setTimeout(reading, 600);
+  }));
+}
+function library() {
+  if (!shelves().length) { show('<h1>Biblioteca</h1><p class="muted">No hay materiales en este estado. Sincroniza con la Torre del PC para recibirlos.</p>', {}); uiNav('library'); return; }
+  uiNav('library');
+  const list = SUBJECTS.filter(s => shelves().some(x => subjectOf(x.Topic) === s[0])), now = list.some(s => s[0] === state.drafts['subject']) ? state.drafts['subject'] : list[0][0];
+  const handlers = { back: home }; let html = '<h1>Biblioteca</h1>' + subjectTabs(now, list);
+  shelves().filter(x => subjectOf(x.Topic) === now).forEach((x, i) => {
+    const own = x.Docs.some(d => ['FORMULARIO', 'RESUMEN', 'CUADERNO'].includes(d.Kind)) || x.Notes.length;
+    html += `<button type="button" class="action" id="shelf-${i}">${own ? '<span class="badge echo">TUYO</span>' : ''}${esc(x.Name)}</button>`; handlers['shelf-' + i] = () => shelf(x.Topic);
+  });
+  show(html + button('back', 'Volver a Hoy', 'quiet'), handlers); wireSubjects(library);
+}
+function shelf(topic) {
+  const x = shelves().find(s => s.Topic === topic); if (!x) return library();
+  const handlers = { back: library }, link = d => driveLink(d.Id, 'doc:' + x.Topic + ':' + d.Title, esc(d.Title));
+  const mine = x.Docs.filter(d => ['FORMULARIO', 'RESUMEN', 'CUADERNO'].includes(d.Kind)), base = x.Docs.filter(d => ['APUNTES', 'ANEXO'].includes(d.Kind)), rest = x.Docs.filter(d => SPOILERS.includes(d.Kind));
+  const classes = lessons().filter(c => c.Topics.includes(topic)).sort((a, b) => a.Day.localeCompare(b.Day));
+  let html = `<h1>${esc(x.Name)}</h1><p class="muted">Los documentos y las clases se abren en Google Drive.</p>`;
+  if (mine.length) html += '<h2>Formularios y resúmenes</h2>' + mine.map(link).join('');
+  if (x.Notes.length) { html += '<h2>Aclaraciones</h2>'; x.Notes.forEach((n, i) => { html += `<button type="button" class="action" id="note-${i}">${esc(n.Title)}<span class="sub">${esc(n.Summary)}</span></button>`; handlers['note-' + i] = () => note(x, n); }); }
+  if (base.length) html += '<h2>Apuntes</h2>' + base.map(link).join('');
+  if (classes.length) html += '<h2>Clases grabadas</h2>' + classes.map(lessonButton).join('');
+  if (rest.length) html += `<details><summary>Tests, problemas y soluciones (${rest.length})</summary><p class="muted small">Ábrelos solo después de intentarlo: varios llevan las soluciones dentro.</p>${rest.map(link).join('')}</details>`;
+  if (x.Sealed) html += '<p class="muted small">Sus tests y problemas se hacen en Práctica. Aquí saldrán cuando consigas el sello del tema, porque guardan preguntas reservadas.</p>';
+  else if (topic.includes('-MET-') && !x.Docs.some(d => d.Kind === 'TEST')) html += '<p class="muted small">El test de este tema es su sello, así que no está aquí.</p>';
+  show(html + button('back', 'Volver a la biblioteca', 'quiet'), handlers); wireLinks();
+}
+// La ficha va en un marco aislado: no puede ejecutar nada ni tocar la app. Los enlaces a las fuentes se abren fuera.
+function note(x, n) {
+  show(`<iframe class="note-page" title="${esc(n.Title)}" sandbox="allow-popups allow-popups-to-escape-sandbox allow-same-origin"></iframe>` + button('back', 'Volver a ' + shortName(x.Name), 'quiet'), { back: () => shelf(x.Topic) });
+  const frame = view.querySelector('iframe'), fit = () => { try { frame.style.height = frame.contentDocument.documentElement.scrollHeight + 'px'; } catch { /* alto fijo */ } };
+  document.body.classList.add('wide'); frame.addEventListener('load', () => { fit(); frame.contentDocument.addEventListener('toggle', fit, true); new ResizeObserver(fit).observe(frame); }); frame.srcdoc = n.Html;
+}
+const shortName = name => name.split(' · ')[0];
+
+function lessonList() {
+  if (!lessons().length) { show('<h1>Clases grabadas</h1><p class="muted">No hay clases en este estado. Sincroniza con la Torre del PC para recibirlas.</p>', {}); uiNav('lessons'); return; }
+  uiNav('lessons');
+  const list = SUBJECTS.filter(s => lessons().some(c => c.Subject === s[2])), now = list.some(s => s[0] === state.drafts['subject']) ? state.drafts['subject'] : list[0][0];
+  const mine = lessons().filter(c => c.Subject === SUBJECTS.find(s => s[0] === now)[2]).sort((a, b) => a.Day.localeCompare(b.Day)), open = mine.filter(c => !lessonSeen(c)), seen = mine.filter(lessonSeen);
+  const row = c => lessonButton(c).replace('<span class="sub">', `<span class="sub">${c.Topics.length > 1 ? 'Temas ' : 'Tema '}${c.Topics.map(t => Number(t.split('-').pop())).join(' y ')} · `);
+  show('<h1>Clases grabadas</h1>' + subjectTabs(now, list) + (open.length ? open.map(row).join('') : '<p class="muted">Has visto todas las clases de esta asignatura.</p>')
+    + (seen.length ? `<details><summary>Vistas (${seen.length})</summary>${seen.map(row).join('')}</details>` : '') + button('back', 'Volver a Hoy', 'quiet'), { back: home });
+  wireSubjects(lessonList); wireLinks();
+}
+
+// Al volver de Drive. El rato lo decides tú: la app no sabe lo que pasa fuera de ella.
+function reading() {
+  const r = state.drafts['reading']; if (!r) return home();
+  const isClass = r.What.startsWith('class:'), c = isClass && lessons().find(x => x.Class === r.What.slice(6)); if (isClass && !c) { delete state.drafts['reading']; save(); return home(); }
+  const [, topic, ...rest] = isClass ? [] : r.What.split(':'), back = () => isClass ? lessonList() : shelf(topic);
+  const top = isClass ? c.Minutes : 240, minutes = () => Math.min(top, Math.floor((Date.now() - r.At) / 60000));
+  const close = async (count, seen) => {
+    const m = minutes(); delete state.drafts['reading'];
+    // Pasa por el mismo contador que el resto del estudio. Solo si la Torre del PC lo entiende.
+    if (count && m > 0 && state.snap.Study) state.events.push({ Id: uid(), Type: 'TIME', At: new Date().toISOString(), Day: isoDay(new Date(r.At)), Kind: isClass ? 'CLASE' : 'LECTURA', Seconds: m * 60 });
+    if (seen && !lessonSeen(c)) state.events.push({ Id: uid(), Type: 'CLASS', At: new Date().toISOString(), Key: c.Class });
+    await save(); back();
+  };
+  show(`<h1>${isClass ? 'Clase del ' + esc(lessonDay(c)) : esc(rest.join(':'))}</h1><p class="muted">${isClass ? esc(c.Title) : esc(shelfName(topic))}</p>
+    <p>Lo has abierto en Google Drive. Cuando vuelvas, dime qué hago con ese rato.</p><p class="clock" id="away"></p>`
+    + (isClass ? button('seen', 'LA DOY POR VISTA · contar el rato', 'primary') + button('count', 'La sigo otro día · contar el rato') : button('count', 'CONTAR EL RATO COMO ESTUDIO', 'primary'))
+    + button('none', 'Volver sin contar nada', 'quiet'), { seen: () => close(true, true), count: () => close(true, false), none: () => close(false, false) });
+  const paint = () => { const el = view.querySelector('#away'); if (!el) return clearInterval(timer); const m = minutes(); el.textContent = m < 1 ? 'Menos de 1 min' : m + ' min'; };
+  const timer = setInterval(paint, 5000); paint();
+}
+
 function home() {
   studying(null); meterFlush().catch(() => {});
   if (sync.ready) { const text = sync.ready; sync.ready = null; loadState(text, true).catch(err => { sync.failed = true; sync.text = err.message; cloud.md5 = null; home(); }); return; }
   document.getElementById('today').textContent = longDay(today());
-  const s = state.snap;
-  const handlers2 = {}; let html = '<h1>Hoy</h1>';
-  for (const n of state.notices) html += `<div class="note bad"><strong>La Torre del PC no ha podido incorporar un intento</strong><br>${esc(n.what)}: ${esc(n.reason)}</div>`;
-  if (state.notices.length) html += button('clear-notices', 'Entendido, quitar estos avisos', 'quiet');
-  if (!s) {
-    html += cloudHome(handlers2) + `<div class="note">${googleClient ? 'También puedes hacerlo a mano.' : ''} Para empezar, carga tu estado. La Torre del PC lo deja en Google Drive, en la carpeta <strong>Opos › La Torre iPad</strong>, con el nombre <strong>estado.json</strong>, cada vez que se abre o se cierra.</div>`
-      + button('load', 'CARGAR ESTADO', 'primary');
-    show(html, { load: pick, ...handlers2 }); atHome = true; return cloudTick();
-  }
-  const age = Math.round((parseDay(today()) - parseDay(isoDay(new Date(s.GeneratedAt)))) / 86400000);
-  if (age >= 2) html += `<div class="note warn">Tu estado es del ${esc(longDay(isoDay(new Date(s.GeneratedAt))))}. Si has repasado Runas en el PC desde entonces, carga el estado nuevo para no repetir repasos.</div>`;
-  if (isRest(today())) html += `<div class="note">Hoy es tu día de descanso, así que no te toca nada. Si te apetece, puedes hacer una hoja de Runas o algún problema: cuenta igual.</div>`;
-
+  renderToday(); atHome = true; cloudTick();
+}
+function practice(focus = '') {
+  if (!state.snap) return home();
+  studying(null); meterFlush().catch(() => {});
+  const s = state.snap, handlers2 = {}; let html = '<h1>Práctica</h1><p class="muted">Problemas, Runas, test y sellos. Elige qué trabajar.</p>';
   const due = dueRunes();
   html += '<h2>Repasos de Runas</h2>';
   const drafted = due.find(r => state.drafts[r.key]);
@@ -979,26 +1069,12 @@ function home() {
   html += retentionHome(handlers2);
   html += sealHome(handlers2);
 
-  if (!isRest(today())) html += '<h2>Estudiar</h2>' + button('catalog', 'Elegir fórmula · estudio libre');
-
-  html += '<h2>Pasar al PC</h2>' + cloudHome(handlers2);
-  const auto = cloudLive();
-  const mine = answers(), unsent = mine.filter(e => !e.Exported).length, waiting = mine.length - unsent;
-  if (!mine.length) html += '<p class="muted">No tienes intentos por pasar.</p>';
-  else {
-    html += `<p>${mine.length === 1 ? 'Tienes 1 intento' : 'Tienes ' + mine.length + ' intentos'} por incorporar a la Torre del PC.</p>`;
-    if (waiting && !unsent) html += '<p class="muted small">Ya los guardaste en Drive. Cuando la Torre del PC los incorpore y cargues aquí el estado nuevo, desaparecerán. Puedes volver a guardarlos sin miedo: no se duplican.</p>';
-    html += (auto ? '<details><summary class="muted small">Guardarlos a mano</summary>' : '') + button('export', 'GUARDAR INTENTOS EN DRIVE', unsent && !auto ? 'primary' : '');
-    html += '<p class="muted small">En el menú de compartir, elige «Guardar en Archivos» y la carpeta <strong>Google Drive › Mi unidad › Opos › La Torre iPad</strong>. La Torre del PC los incorpora al abrirse o con «Sincronizar con el iPad» en el Archivo de Runas.</p>' + (auto ? '</details>' : '');
-  }
-
-  html += '<h2>Estado</h2>' + `<p class="muted small">Estado del PC: ${esc(new Date(s.GeneratedAt).toLocaleString('es-ES', { dateStyle: 'full', timeStyle: 'short' }))}</p>` + button('load', 'Cargar estado nuevo');
-
-  const handlers = { load: pick, catalog: catalog, export: exportEvents, 'clear-notices': async () => { state.notices = []; await save(); home(); } };
-  Object.assign(handlers, handlers2);
+  if (!isRest(today())) html += '<h2>Estudio libre</h2>' + button('catalog', 'Elegir fórmula');
+  const handlers = { catalog, ...handlers2 };
   if (drafted) handlers.continue = () => recall(drafted);
   due.forEach((r, i) => { handlers['due-' + i] = () => recall(r); });
-  show(html, handlers); atHome = true; cloudTick();
+  show(html, handlers); uiNav('practice');
+  if (focus) { const heading = [...view.querySelectorAll('h2')].find(h => h.textContent.includes(focus)); if (heading) heading.scrollIntoView({ block: 'start' }); }
 }
 
 function catalog() {
@@ -1190,7 +1266,7 @@ async function loadState(text, auto) {
     const res = receipts.get(e.Id);
     const sheetName = e.Type === 'SHEET' && (snap.Sheets || []).find(x => x.Topic === e.Topic);
     const problemName = e.Type === 'PROBLEM' && ((state.snap && state.snap.Problems) || []).concat(snap.Problems || []).find(x => x.Id === e.Problem);
-    if (res && res !== APPLIED) state.notices.push({ what: (e.Type === 'TIME' || e.Type === 'FIN' ? 'Tiempo de estudio' : e.Type === 'UNIT' ? 'Repaso del sello' : e.Type === 'LONGRUNE' ? 'Repaso largo de una Runa' : e.Type === 'LEG' ? 'Pregunta de Legislación' : e.Type === 'SEAL' ? 'Sello de ' + e.Topic.replace('AEMET2026-', '') + ' (lo escrito está en el PDF)' : e.Type === 'REPASO' ? 'Repaso antes del sello' : e.Type === 'RETO' ? 'Reto de test de ' + (((snap.Retos || []).concat((state.snap && state.snap.Retos) || []).find(x => x.Question === e.Question) || {}).TopicName || 'un tema') : e.Type === 'PROBLEM' ? 'Problema ' + (problemName ? problemName.TopicName + ', ' + problemName.Label : e.Problem) : e.Type === 'SHEET' ? 'Hoja de Runas de ' + (sheetName ? sheetName.Name : e.Topic) : (e.Type === 'START' ? 'Empezar ' : 'Repaso de ') + (names.get(e.Key) || e.Key)) + ' (' + new Date(e.At).toLocaleString('es-ES', { dateStyle: 'short', timeStyle: 'short' }) + ')', reason: res });
+    if (res && res !== APPLIED) state.notices.push({ what: (e.Type === 'PLAN' ? 'Cumplimiento de una tarea del plan' : e.Type === 'TIME' || e.Type === 'FIN' ? 'Tiempo de estudio' : e.Type === 'CLASS' ? 'Clase dada por vista' : e.Type === 'UNIT' ? 'Repaso del sello' : e.Type === 'LONGRUNE' ? 'Repaso largo de una Runa' : e.Type === 'LEG' ? 'Pregunta de Legislación' : e.Type === 'SEAL' ? 'Sello de ' + e.Topic.replace('AEMET2026-', '') + ' (lo escrito está en el PDF)' : e.Type === 'REPASO' ? 'Repaso antes del sello' : e.Type === 'RETO' ? 'Reto de test de ' + (((snap.Retos || []).concat((state.snap && state.snap.Retos) || []).find(x => x.Question === e.Question) || {}).TopicName || 'un tema') : e.Type === 'PROBLEM' ? 'Problema ' + (problemName ? problemName.TopicName + ', ' + problemName.Label : e.Problem) : e.Type === 'SHEET' ? 'Hoja de Runas de ' + (sheetName ? sheetName.Name : e.Topic) : (e.Type === 'START' ? 'Empezar ' : 'Repaso de ') + (names.get(e.Key) || e.Key)) + ' (' + new Date(e.At).toLocaleString('es-ES', { dateStyle: 'short', timeStyle: 'short' }) + ')', reason: res });
   }
   const gone = state.events.filter(e => receipts.has(e.Id) && (e.Type === 'PROBLEM' || e.Type === 'SEAL'));
   state.events = state.events.filter(e => !receipts.has(e.Id));
