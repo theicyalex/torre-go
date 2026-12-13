@@ -130,7 +130,9 @@ Variables y unidades: ${esc(d.Variables)}${d.Notes ? '\n' + esc(d.Notes) : ''}</
 // ---------- Lienzo para el Apple Pencil ----------
 // Tinta = { H: alto, S: [trazo] }, y cada trazo = [x, y, presión, x, y, presión…]. El ancho siempre son INK_W unidades,
 // así el dibujo encaja igual con el iPad en vertical o en horizontal. Vive en el borrador y se borra al valorar la Runa.
-const INK_STEADY = .5; // estabilización: 1 = sin filtro; cuanto más bajo, más firme y con más retraso
+const INK_HOLD = 600; // milisegundos con el lápiz quieto para convertir el trazo en una recta
+const INK_LAG = 6; // lo máximo que el trazo se queda por detrás del lápiz
+const INK_STEADY = .28; // estabilización: 1 = sin filtro; cuanto más bajo, más firme y con más retraso
 const INK_W = 720, INK_H = 420, INK_MORE = 240;
 const hasInk = ink => !!ink && ink.S.length > 0;
 const inkPad = () => `<div class="ink-tools" role="toolbar" aria-label="Herramientas del lienzo">
@@ -142,10 +144,19 @@ const inkPad = () => `<div class="ink-tools" role="toolbar" aria-label="Herramie
   </div><canvas class="ink" id="ink" role="img" aria-label="Lienzo para escribir la fórmula con el lápiz"></canvas>`;
 const inkCopy = () => '<canvas class="ink still" id="ink-copy" role="img" aria-label="Lo que has escrito con el lápiz"></canvas>';
 
+// Círculo relleno: Safari puede no pintar un trazo de longitud cero.
+function inkDot(ctx, s, radius) { ctx.fillStyle = ctx.strokeStyle; ctx.beginPath(); ctx.arc(s[0], s[1], radius, 0, 2 * Math.PI); ctx.fill(); }
+// Un toque (el punto de una derivada, de una i, de un producto) casi no tiene recorrido ni presión: se guarda como un solo punto bien visible.
+function inkTap(s) {
+  let press = .5;
+  for (let i = 0; i < s.length; i += 3) { if (Math.hypot(s[i] - s[0], s[i + 1] - s[1]) > 4) return s; press = Math.max(press, s[i + 2]); }
+  return [s[0], s[1], press];
+}
 // Suavizado: curvas que pasan por los puntos medios, en vez de rectas de punto a punto.
 function inkSegment(ctx, s, i) {
   const a = Math.max(0, i - 6), b = Math.max(0, i - 3);
   ctx.lineWidth = 1.2 + 2.6 * s[i + 2];
+  if (!i) return inkDot(ctx, s, ctx.lineWidth / 2);
   ctx.beginPath(); ctx.moveTo((s[a] + s[b]) / 2, (s[a + 1] + s[b + 1]) / 2);
   ctx.quadraticCurveTo(s[b], s[b + 1], (s[b] + s[i]) / 2, (s[b + 1] + s[i + 1]) / 2); ctx.stroke();
 }
@@ -162,7 +173,7 @@ function inkPaint(canvas, strokes, height) {
   const ctx = canvas.getContext('2d');
   ctx.setTransform(scale * dpr, 0, 0, scale * dpr, 0, 0);
   ctx.lineCap = ctx.lineJoin = 'round'; ctx.strokeStyle = '#14202e';
-  for (const s of strokes) { for (let i = 0; i < s.length; i += 3) inkSegment(ctx, s, i); inkTail(ctx, s); }
+  for (const s of strokes) { if (s.length === 3) { inkDot(ctx, s, 1.4 + 1.6 * s[2]); continue; } for (let i = 0; i < s.length; i += 3) inkSegment(ctx, s, i); inkTail(ctx, s); }
   return ctx;
 }
 function inkWatch(canvas, paint) {
@@ -192,6 +203,7 @@ function inkEdit(draft, changed) {
   const ink = draft.Ink || (draft.Ink = { H: INK_H, S: [] });
   const past = [];
   let ctx, erasing = false, active = null, stroke = null, before = null, rubbed = null, raw = null, penAt = 0;
+  let holdAt = null, holdTimer, freehand = null;
   const paint = () => { ctx = inkPaint(canvas, ink.S, ink.H) || ctx; };
   const sync = () => {
     tool('undo').disabled = !past.length && !ink.S.length; tool('clear').disabled = !ink.S.length;
@@ -199,9 +211,26 @@ function inkEdit(draft, changed) {
     changed();
   };
   const commit = () => { sync(); return save(); };
-  const put = ev => {
+  const spot = ev => {
     const box = canvas.getBoundingClientRect(), k = INK_W / box.width;
-    const x = Math.round((ev.clientX - box.left) * k * 10) / 10, y = Math.round((ev.clientY - box.top) * k * 10) / 10;
+    return [Math.round((ev.clientX - box.left) * k * 10) / 10, Math.round((ev.clientY - box.top) * k * 10) / 10];
+  };
+  // Recta entre el principio y el final: se hace al dejar el lápiz quieto sin levantarlo, y después el extremo lo sigue.
+  const lineTo = (x, y) => {
+    const p = freehand[2 + 3 * Math.floor(freehand.length / 6)];
+    stroke = [freehand[0], freehand[1], p, x, y, p]; raw.x = x; raw.y = y;
+    paint(); inkSegment(ctx, stroke, 0); inkSegment(ctx, stroke, 3); inkTail(ctx, stroke);
+  };
+  const straighten = () => {
+    if (!stroke || freehand || stroke.length < 6) return;
+    let length = 0;
+    for (let i = 3; i < stroke.length; i += 3) length = Math.max(length, Math.hypot(stroke[i] - stroke[0], stroke[i + 1] - stroke[1]));
+    // Un punto, una coma o un trazo cerrado (un cero, una letra) no son una recta.
+    if (length < 30 || Math.hypot(raw.x - stroke[0], raw.y - stroke[1]) < length / 2) return;
+    freehand = stroke.concat([raw.x, raw.y, stroke[stroke.length - 1]]); lineTo(raw.x, raw.y);
+  };
+  const put = ev => {
+    const [x, y] = spot(ev);
     if (erasing) {
       // La goma recorre también lo que hay entre dos posiciones, por si el lápiz va rápido.
       const [fx, fy] = rubbed || [x, y], steps = Math.max(1, Math.ceil(Math.hypot(x - fx, y - fy) / 6));
@@ -211,12 +240,13 @@ function inkEdit(draft, changed) {
       if (left.length !== ink.S.length) { ink.S = left; paint(); }
       return;
     }
-    // Estabilización ligera: cada punto avanza solo una parte hacia el lápiz, y así se filtra el temblor.
+    if (!holdAt || Math.hypot(x - holdAt[0], y - holdAt[1]) > 5) { holdAt = [x, y]; clearTimeout(holdTimer); holdTimer = setTimeout(straighten, INK_HOLD); }
+    // Estabilización: cada punto avanza solo una parte hacia el lápiz, y así se filtra el temblor.
     const press = ev.pressure || .5, r = (v, m) => Math.round(v * m) / m;
     if (!raw) raw = { sx: x, sy: y, sp: press };
     raw.x = x; raw.y = y;
-    // Nunca se queda a más de 3 unidades del lápiz: así no redondea las letras escritas deprisa.
-    const gap = Math.hypot(x - raw.sx, y - raw.sy), go = gap ? Math.max(INK_STEADY, 1 - 3 / gap) : 0;
+    // Nunca se queda a más de INK_LAG unidades del lápiz: así no redondea las letras escritas deprisa.
+    const gap = Math.hypot(x - raw.sx, y - raw.sy), go = gap ? Math.max(INK_STEADY, 1 - INK_LAG / gap) : 0;
     raw.sx += (x - raw.sx) * go; raw.sy += (y - raw.sy) * go; raw.sp += (press - raw.sp) * INK_STEADY;
     const n = stroke.length;
     if (n && Math.hypot(raw.sx - stroke[n - 3], raw.sy - stroke[n - 2]) < .6) return;
@@ -226,25 +256,26 @@ function inkEdit(draft, changed) {
   // Escriben el lápiz (y el ratón, en el PC). El dedo y la palma no pintan: el dedo desplaza la página.
   canvas.addEventListener('pointerdown', ev => {
     if (ev.pointerType === 'touch' || ev.button !== 0 || active !== null) return;
-    ev.preventDefault(); active = ev.pointerId; penAt = Date.now(); before = ink.S; rubbed = raw = null; stroke = erasing ? null : [];
+    ev.preventDefault(); active = ev.pointerId; penAt = Date.now(); before = ink.S; rubbed = raw = holdAt = freehand = null; stroke = erasing ? null : [];
     try { canvas.setPointerCapture(ev.pointerId); } catch { /* sin captura también se puede escribir */ }
     put(ev);
   });
   canvas.addEventListener('pointermove', ev => {
     if (ev.pointerId !== active) return;
     penAt = Date.now();
+    if (freehand) return lineTo(...spot(ev));
     const all = ev.getCoalescedEvents ? ev.getCoalescedEvents() : [];
     (all.length ? all : [ev]).forEach(put);
   });
   const end = guard(async ev => {
     if (ev.pointerId !== active) return;
-    active = null; penAt = Date.now();
+    active = null; penAt = Date.now(); clearTimeout(holdTimer);
     if (stroke && stroke.length) {
-      if (stroke.length > 3) stroke.push(raw.x, raw.y, stroke[stroke.length - 1]);
-      ink.S = ink.S.concat([stroke]); paint();
+      if (!freehand && stroke.length > 3) stroke.push(raw.x, raw.y, stroke[stroke.length - 1]);
+      ink.S = ink.S.concat([inkTap(stroke)]); paint();
     }
     stroke = null;
-    if (ink.S !== before) { past.push(before); await commit(); }
+    if (ink.S !== before) { past.push(before); if (freehand) past.push(before.concat([freehand])); await commit(); }
   });
   canvas.addEventListener('pointerup', end); canvas.addEventListener('pointercancel', end);
   // Safari no separa lápiz y dedo en touch-action: hay que frenar aquí el desplazamiento del lápiz y el de la palma mientras se escribe.
@@ -258,7 +289,24 @@ function inkEdit(draft, changed) {
   const click = (id, fn) => tool(id).addEventListener('click', guard(fn));
   click('pen', () => { erasing = false; sync(); });
   click('eraser', () => { erasing = true; sync(); });
-  click('undo', () => { ink.S = past.length ? past.pop() : ink.S.slice(0, -1); paint(); return commit(); });
+  const undo = () => { if (!past.length && !ink.S.length) return; ink.S = past.length ? past.pop() : ink.S.slice(0, -1); paint(); return commit(); };
+  click('undo', undo);
+  // Toque con dos dedos = deshacer, como en Procreate. Tiene que ser corto y sin mover los dedos: si no, es desplazar, ampliar o la palma.
+  const fingers = new Map();
+  let tapAt = 0, tapMax = 0, tapOk = false;
+  canvas.addEventListener('touchstart', ev => {
+    if (!fingers.size) { tapAt = Date.now(); tapMax = 0; tapOk = active === null && tapAt - penAt > 150; }
+    for (const t of ev.changedTouches) { if (t.touchType === 'stylus') tapOk = false; fingers.set(t.identifier, [t.clientX, t.clientY]); }
+    tapMax = Math.max(tapMax, fingers.size);
+  }, { passive: true });
+  canvas.addEventListener('touchmove', ev => {
+    for (const t of ev.changedTouches) { const p = fingers.get(t.identifier); if (p && Math.hypot(t.clientX - p[0], t.clientY - p[1]) > 12) tapOk = false; }
+  }, { passive: true });
+  canvas.addEventListener('touchend', guard(ev => {
+    for (const t of ev.changedTouches) fingers.delete(t.identifier);
+    if (!fingers.size && tapOk && tapMax === 2 && active === null && Date.now() - tapAt < 350) return undo();
+  }));
+  canvas.addEventListener('touchcancel', ev => { tapOk = false; for (const t of ev.changedTouches) fingers.delete(t.identifier); });
   click('clear', () => { past.push(ink.S); ink.S = []; paint(); return commit(); });
   click('more', () => { ink.H += INK_MORE; paint(); return commit(); });
   inkWatch(canvas, paint); sync();
