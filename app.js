@@ -23,7 +23,7 @@ const db = (() => {
     const tx = d.transaction('kv', mode); const req = fn(tx.objectStore('kv'));
     tx.oncomplete = () => resolve(req && req.result); tx.onerror = () => reject(tx.error);
   }));
-  return { get: k => run('readonly', s => s.get(k)), set: (k, v) => run('readwrite', s => s.put(v, k)) };
+  return { get: k => run('readonly', s => s.get(k)), set: (k, v) => run('readwrite', s => s.put(v, k)), del: k => run('readwrite', s => s.delete(k)) };
 })();
 
 const state = { snap: null, events: [], drafts: {}, notices: [] };
@@ -110,7 +110,16 @@ function blocked(f, m) {
 const view = document.getElementById('view');
 const esc = s => String(s == null ? '' : s).replace(/[&<>"']/g, c => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' })[c]);
 function el(html) { const t = document.createElement('template'); t.innerHTML = html.trim(); return t.content; }
+// onLeave: al cambiar de pantalla. onHide: al salir de la app o bloquear el iPad.
+let onLeave = null, onHide = null;
+function showWork(html, handlers) {
+  const top = window.scrollY, same = document.body.classList.contains('working');
+  onLeave = null; show(html, handlers); document.body.classList.add('working');
+  if (same) window.scrollTo(0, top);
+}
 function show(html, handlers) {
+  const leave = onLeave; onLeave = onHide = null; if (leave) leave();
+  document.body.classList.remove('working');
   view.replaceChildren(el(html));
   for (const [id, fn] of Object.entries(handlers || {})) { const node = view.querySelector('#' + id); if (node) node.addEventListener('click', guard(fn)); }
   window.scrollTo(0, 0); view.focus({ preventScroll: true });
@@ -130,22 +139,25 @@ Variables y unidades: ${esc(d.Variables)}${d.Notes ? '\n' + esc(d.Notes) : ''}</
 // ---------- Lienzo para el Apple Pencil ----------
 // Tinta = { H: alto, S: [trazo] }, y cada trazo = [x, y, presión, x, y, presión…]. El ancho siempre son INK_W unidades,
 // así el dibujo encaja igual con el iPad en vertical o en horizontal. Vive en el borrador y se borra al valorar la Runa.
-// Lienzo oscuro, como el fondo de la app: tinta clara (--text) y cian de la Torre (--cyan). Un trazo cian lleva color = 1.
-const INK_COLORS = ['#e9eff5', '#73d9e4'];
+// Lienzo oscuro, como el fondo de la app: tinta clara (--text) y cian de la Torre (--cyan). Un trazo cian lleva color = 1; la corrección de un problema, en carmesí, color = 2.
+const INK_COLORS = ['#e9eff5', '#73d9e4', '#f0627c'];
 const INK_GRID = 24; // lado de los cuadritos del fondo (las líneas están en styles.css)
 const INK_HOLD = 600; // milisegundos con el lápiz quieto para convertir el trazo en una recta
 const INK_LAG = 6; // lo máximo que el trazo se queda por detrás del lápiz
 const INK_STEADY = .28; // estabilización: 1 = sin filtro; cuanto más bajo, más firme y con más retraso
 const INK_W = 720, INK_H = 420, INK_MORE = 240;
 const hasInk = ink => !!ink && ink.S.length > 0;
-const inkPad = () => `<div class="ink-tools" role="toolbar" aria-label="Herramientas del lienzo">
-    <button type="button" class="chip" id="ink-pen" aria-pressed="true"><i class="swatch"></i>Lápiz</button>
-    <button type="button" class="chip" id="ink-second" aria-pressed="false"><i class="swatch second"></i>Cian</button>
+const inkCanvas = '<canvas class="ink" id="ink" role="img" aria-label="Lienzo para escribir con el lápiz"></canvas>';
+// mode: «rune» (una Runa), «problem» (hojas de un problema) o «fix» (corregir encima, solo en carmesí).
+const inkTools = mode => `<div class="ink-tools" role="toolbar" aria-label="Herramientas del lienzo">
+    ${mode === 'fix' ? '<button type="button" class="chip" id="ink-pen" aria-pressed="true"><i class="swatch fix"></i>Corregir</button>' : `<button type="button" class="chip" id="ink-pen" aria-pressed="true"><i class="swatch"></i>Lápiz</button>
+    <button type="button" class="chip" id="ink-second" aria-pressed="false"><i class="swatch second"></i>Cian</button>`}
     <button type="button" class="chip" id="ink-eraser" aria-pressed="false">Goma</button>
     <button type="button" class="chip" id="ink-undo">Deshacer</button>
-    <button type="button" class="chip" id="ink-clear">Borrar todo</button>
-    <button type="button" class="chip" id="ink-more">Más espacio</button>
-  </div><canvas class="ink" id="ink" role="img" aria-label="Lienzo para escribir la fórmula con el lápiz"></canvas>`;
+    <button type="button" class="chip" id="ink-clear">${mode === 'rune' ? 'Borrar todo' : mode === 'fix' ? 'Borrar la corrección' : 'Borrar la hoja'}</button>
+    ${mode === 'rune' ? '<button type="button" class="chip" id="ink-more">Más espacio</button>' : ''}
+  </div>`;
+const inkPad = () => inkTools('rune') + inkCanvas;
 const inkCopy = () => '<canvas class="ink still" id="ink-copy" role="img" aria-label="Lo que has escrito con el lápiz"></canvas>';
 
 // Círculo relleno: Safari puede no pintar un trazo de longitud cero.
@@ -169,9 +181,9 @@ function inkTail(ctx, s) {
   const i = s.length - 3, b = Math.max(0, i - 3);
   ctx.beginPath(); ctx.moveTo((s[b] + s[i]) / 2, (s[b + 1] + s[i + 1]) / 2); ctx.lineTo(s[i], s[i + 1]); ctx.stroke();
 }
-function inkPaint(canvas, strokes, height) {
+function inkPaint(canvas, strokes, height, units = INK_W) {
   const width = canvas.clientWidth; if (!width) return null;
-  const scale = width / INK_W, dpr = window.devicePixelRatio || 1;
+  const scale = width / units, dpr = window.devicePixelRatio || 1;
   canvas.style.height = height * scale + 'px'; const cell = Math.round(INK_GRID * scale * dpr) / dpr + 'px'; canvas.style.backgroundSize = cell + ' ' + cell;
   canvas.width = Math.round(width * dpr); canvas.height = Math.round(height * scale * dpr);
   const ctx = canvas.getContext('2d');
@@ -202,28 +214,32 @@ function inkHit(s, x, y, radius) {
   return false;
 }
 
-function inkEdit(draft, changed) {
+// opt.save: cómo se guarda; opt.fix: se escribe en carmesí y no se puede tocar lo que ya había.
+function inkEdit(draft, changed, opt = {}) {
   const canvas = view.querySelector('#ink'), tool = id => view.querySelector('#ink-' + id);
   const ink = draft.Ink || (draft.Ink = { H: INK_H, S: [] });
-  const past = [];
-  let ctx, color = 0, erasing = false, active = null, stroke = null, before = null, rubbed = null, raw = null, penAt = 0;
-  let holdAt = null, holdTimer, freehand = null;
-  const paint = () => { ctx = inkPaint(canvas, ink.S, ink.H) || ctx; };
+  const past = [], units = ink.W || INK_W, store = opt.save || save, mine = s => !opt.fix || s.color === 2;
+  let ctx, color = opt.fix ? 2 : 0, erasing = false, active = null, stroke = null, before = null, rubbed = null, raw = null, penAt = 0;
+  let holdAt = null, holdTimer, freehand = null, still = null;
+  const paint = () => { ctx = inkPaint(canvas, ink.S, ink.H, units) || ctx; };
   const sync = () => {
-    tool('undo').disabled = !past.length && !ink.S.length; tool('clear').disabled = !ink.S.length;
-    tool('pen').setAttribute('aria-pressed', !erasing && !color); tool('second').setAttribute('aria-pressed', !erasing && !!color); tool('eraser').setAttribute('aria-pressed', erasing);
+    tool('undo').disabled = !past.length && !ink.S.some(mine); tool('clear').disabled = !ink.S.some(mine);
+    tool('pen').setAttribute('aria-pressed', !erasing && color !== 1); if (tool('second')) tool('second').setAttribute('aria-pressed', !erasing && color === 1); tool('eraser').setAttribute('aria-pressed', erasing);
     changed();
   };
-  const commit = () => { sync(); return save(); };
+  const commit = () => { sync(); return store(); };
   const spot = ev => {
-    const box = canvas.getBoundingClientRect(), k = INK_W / box.width;
+    const box = canvas.getBoundingClientRect(), k = units / box.width;
     return [Math.round((ev.clientX - box.left) * k * 10) / 10, Math.round((ev.clientY - box.top) * k * 10) / 10];
   };
   // Recta entre el principio y el final: se hace al dejar el lápiz quieto sin levantarlo, y después el extremo lo sigue.
   const lineTo = (x, y) => {
     const p = freehand[2 + 3 * Math.floor(freehand.length / 6)];
     stroke = [freehand[0], freehand[1], p, x, y, p]; raw.x = x; raw.y = y;
-    paint(); ctx.strokeStyle = INK_COLORS[color]; inkSegment(ctx, stroke, 0); inkSegment(ctx, stroke, 3); inkTail(ctx, stroke);
+    // La hoja se pinta una vez y después se copia: con una hoja llena, repintarla en cada movimiento iría a tirones.
+    if (!still) { paint(); still = document.createElement('canvas'); still.width = canvas.width; still.height = canvas.height; still.getContext('2d').drawImage(canvas, 0, 0); }
+    ctx.save(); ctx.setTransform(1, 0, 0, 1, 0, 0); ctx.clearRect(0, 0, canvas.width, canvas.height); ctx.drawImage(still, 0, 0); ctx.restore();
+    ctx.strokeStyle = INK_COLORS[color]; inkSegment(ctx, stroke, 0); inkSegment(ctx, stroke, 3); inkTail(ctx, stroke);
   };
   const straighten = () => {
     if (!stroke || freehand || stroke.length < 6) return;
@@ -239,7 +255,7 @@ function inkEdit(draft, changed) {
       // La goma recorre también lo que hay entre dos posiciones, por si el lápiz va rápido.
       const [fx, fy] = rubbed || [x, y], steps = Math.max(1, Math.ceil(Math.hypot(x - fx, y - fy) / 6));
       let left = ink.S;
-      for (let i = 1; i <= steps; i++) left = left.filter(s => !inkHit(s, fx + (x - fx) * i / steps, fy + (y - fy) * i / steps, 10));
+      for (let i = 1; i <= steps; i++) left = left.filter(s => !mine(s) || !inkHit(s, fx + (x - fx) * i / steps, fy + (y - fy) * i / steps, 10));
       rubbed = [x, y];
       if (left.length !== ink.S.length) { ink.S = left; paint(); }
       return;
@@ -260,7 +276,7 @@ function inkEdit(draft, changed) {
   // Escriben el lápiz (y el ratón, en el PC). El dedo y la palma no pintan: el dedo desplaza la página.
   canvas.addEventListener('pointerdown', ev => {
     if (ev.pointerType === 'touch' || ev.button !== 0 || active !== null) return;
-    ev.preventDefault(); active = ev.pointerId; penAt = Date.now(); before = ink.S; rubbed = raw = holdAt = freehand = null; stroke = erasing ? null : []; ctx.strokeStyle = INK_COLORS[color];
+    ev.preventDefault(); active = ev.pointerId; penAt = Date.now(); before = ink.S; rubbed = raw = holdAt = freehand = still = null; stroke = erasing ? null : []; ctx.strokeStyle = INK_COLORS[color];
     try { canvas.setPointerCapture(ev.pointerId); } catch { /* sin captura también se puede escribir */ }
     put(ev);
   });
@@ -278,7 +294,9 @@ function inkEdit(draft, changed) {
       if (!freehand && stroke.length > 3) stroke.push(raw.x, raw.y, stroke[stroke.length - 1]);
       const done = inkTap(stroke);
       if (color) { done.color = color; if (freehand) freehand.color = color; }
-      ink.S = ink.S.concat([done]); paint();
+      ink.S = ink.S.concat([done]); still = null;
+      // Solo falta rematar lo último: repintar la hoja entera en cada trazo la haría más lenta cuanto más escribes.
+      ctx.strokeStyle = INK_COLORS[color]; if (done.length === 3) inkDot(ctx, done, 1.4 + 1.6 * done[2]); else if (!freehand) inkTail(ctx, done);
     }
     stroke = null;
     if (ink.S !== before) { past.push(before); if (freehand) past.push(before.concat([freehand])); await commit(); }
@@ -293,10 +311,10 @@ function inkEdit(draft, changed) {
   canvas.addEventListener('contextmenu', ev => ev.preventDefault());
 
   const click = (id, fn) => tool(id).addEventListener('click', guard(fn));
-  click('pen', () => { erasing = false; color = 0; sync(); });
-  click('second', () => { erasing = false; color = 1; sync(); });
+  click('pen', () => { erasing = false; color = opt.fix ? 2 : 0; sync(); });
+  if (tool('second')) click('second', () => { erasing = false; color = 1; sync(); });
   click('eraser', () => { erasing = true; sync(); });
-  const undo = () => { if (!past.length && !ink.S.length) return; ink.S = past.length ? past.pop() : ink.S.slice(0, -1); paint(); return commit(); };
+  const undo = () => { if (!past.length && !ink.S.some(mine)) return; ink.S = past.length ? past.pop() : ink.S.filter((s, i) => i !== ink.S.map(mine).lastIndexOf(true)); paint(); return commit(); };
   click('undo', undo);
   // Toque con dos dedos = deshacer, como en Procreate. Tiene que ser corto y sin mover los dedos: si no, es desplazar, ampliar o la palma.
   const fingers = new Map();
@@ -314,9 +332,173 @@ function inkEdit(draft, changed) {
     if (!fingers.size && tapOk && tapMax === 2 && active === null && Date.now() - tapAt < 350) return undo();
   }));
   canvas.addEventListener('touchcancel', ev => { tapOk = false; for (const t of ev.changedTouches) fingers.delete(t.identifier); });
-  click('clear', () => { past.push(ink.S); ink.S = []; paint(); return commit(); });
-  click('more', () => { ink.H += INK_MORE; paint(); return commit(); });
+  click('clear', () => { past.push(ink.S); ink.S = ink.S.filter(s => !mine(s)); paint(); return commit(); });
+  if (tool('more')) click('more', () => { ink.H += INK_MORE; paint(); return commit(); });
   inkWatch(canvas, paint); sync();
+}
+
+// ---------- Problemas (Torre 0.10.118) ----------
+// Enunciado → «EMPEZAR» → lienzo por hojas con cronómetro → solución → corrección en carmesí → resultado.
+// Lo escrito vive aparte del resto (clave p:<problema> mientras está a medias, e:<intento> hasta pasar al PC), porque pesa más.
+const SHEET_W = 1000, SHEET_H = 1360, MAX_SHEETS = 12;
+const problems = () => (state.snap && state.snap.Problems) || [];
+const problemSent = id => state.events.some(e => e.Type === 'PROBLEM' && e.Problem === id);
+const problemOpen = id => !!state.drafts['problem:' + id];
+const echoDue = p => p.Kind === 'ECO' && !isRest(today()) && p.NextDate <= today();
+// Un Eco solo se hace cuando toca; lo demás, cualquier día.
+const problemReady = p => !problemSent(p.Id) && (problemOpen(p.Id) || p.Kind !== 'ECO' || echoDue(p));
+const clockText = ms => { const s = Math.floor(ms / 1000), h = Math.floor(s / 3600); return (h ? h + ':' + pad(Math.floor(s / 60) % 60) : Math.floor(s / 60)) + ':' + pad(s % 60); };
+function badge(p) {
+  if (p.Kind === 'ECO') return `<span class="badge echo">ECO · repaso ${Math.min(3, p.Step + 1)}/3</span>`;
+  return p.Kind === 'REPETIR' ? '<span class="badge repeat">POR REPETIR</span>' : '<span class="badge new">PRIMERA VEZ</span>';
+}
+const shortTopic = p => p.TopicName.split(' · ')[0];   // «Física 3»
+const problemButton = (id, p, topic) => `<button type="button" class="action" id="${id}">${badge(p)}${problemOpen(p.Id) ? '<strong>A medias · </strong>' : ''}${esc((topic ? shortTopic(p) + ' · ' : '') + p.Label)}</button>`;
+
+function problemsHome(handlers) {
+  const list = problems().filter(problemReady); let html = '<h2>Problemas</h2>';
+  const open = list.filter(p => problemOpen(p.Id)), echoes = list.filter(p => p.Kind === 'ECO' && !problemOpen(p.Id));
+  open.concat(echoes).forEach((p, i) => { html += problemButton('now-' + i, p, true); handlers['now-' + i] = () => problem(p); });
+  const topics = [...new Set(list.filter(p => p.Kind !== 'ECO').map(p => p.Topic))];
+  topics.forEach((t, i) => {
+    const mine = list.filter(p => p.Topic === t && p.Kind !== 'ECO'), first = mine.filter(p => p.Kind === 'NUEVO').length, again = mine.length - first;
+    html += button('topic-' + i, mine[0].TopicName + ' · ' + [first ? first + ' por primera vez' : '', again ? again + ' por repetir' : ''].filter(Boolean).join(' · '));
+    handlers['topic-' + i] = () => problemTopic(t);
+  });
+  if (!list.length) html += '<p class="muted">No te queda ningún problema básico por hacer.</p>';
+  const later = problems().filter(p => p.Kind === 'ECO' && !problemSent(p.Id) && !problemReady(p)).sort((a, b) => a.NextDate.localeCompare(b.NextDate));
+  if (later.length) html += `<p class="muted small">Próximos repasos de Ecos: ${later.slice(0, 4).map(p => esc(shortTopic(p) + ', ' + p.Label) + ' (' + (p.NextDate <= today() ? 'pendiente; hoy descansas' : esc(longDay(p.NextDate))) + ')').join('; ')}${later.length > 4 ? ' y ' + (later.length - 4) + ' más' : ''}.</p>`;
+  return html;
+}
+function problemTopic(topic) {
+  const list = problems().filter(p => p.Topic === topic && problemReady(p)), handlers = { back: home };
+  if (!list.length) return home();
+  let html = `<h1>${esc(list[0].TopicName)}</h1><p class="muted">Problemas básicos del tema.</p>`;
+  for (const [kind, title] of [['ECO', 'Repasos de Ecos'], ['REPETIR', 'Por repetir'], ['NUEVO', 'Por primera vez']]) {
+    const mine = list.filter(p => p.Kind === kind); if (!mine.length) continue;
+    html += `<h2>${title}</h2>`;
+    mine.forEach(p => { const id = 'p' + list.indexOf(p); html += problemButton(id, p); handlers[id] = () => problem(p); });
+  }
+  show(html + button('back', 'Volver a Hoy', 'quiet'), handlers);
+}
+
+// Cronómetro: solo suma mientras el problema está abierto y en marcha. Al salir, bloquear el iPad o cambiar de app, se pausa solo.
+const clock = { work: null, since: 0, timer: null, lock: null };
+const clockMs = work => work.Ms + (clock.work === work ? performance.now() - clock.since : 0);
+function clockFold() { if (!clock.work) return; const now = performance.now(); clock.work.Ms += now - clock.since; clock.since = now; }
+async function clockStart(work, tick) {
+  clockStop(); clock.work = work; clock.since = performance.now();
+  let n = 0; clock.timer = setInterval(() => { tick(); if (++n % 15 === 0) { clockFold(); saveWork(work); } }, 1000);
+  try { const lock = await navigator.wakeLock.request('screen'); if (clock.work === work) clock.lock = lock; else lock.release(); } catch { /* sin bloqueo de pantalla, el cronómetro funciona igual */ }
+}
+function clockStop() {
+  clockFold(); clearInterval(clock.timer); clock.work = null;
+  if (clock.lock) { clock.lock.release().catch(() => {}); clock.lock = null; }
+}
+const saveWork = work => db.set('p:' + work.Id, work);
+const newSheet = () => ({ W: SHEET_W, H: SHEET_H, S: [] });
+
+async function problem(p) {
+  const work = (await db.get('p:' + p.Id)) || { Id: p.Id, Ms: 0, StartedAt: null, Sheets: [newSheet()], Cur: 0, Revealed: false, Declared: false, Kind: p.Kind, Step: p.Step };
+  if (work.Revealed) return problemFix(p, work);
+  return work.StartedAt ? problemSolve(p, work) : problemIntro(p, work);
+}
+const crops = (list, alt) => list.map(src => `<div class="reference"><img src="${src}" alt="${esc(alt)}"></div>`).join('');
+function problemHead(p, work) {
+  return `<h1>${badge(Object.assign({}, p, { Kind: work.Kind, Step: work.Step }))}<span class="formula-name">${esc(p.Label)}</span></h1><p class="muted">${esc(p.TopicName)}${p.Exam ? ' · ' + esc(p.Exam) : ''}</p>`;
+}
+function problemIntro(p, work) {
+  const plan = p.Origin === 'APUNTES';
+  let html = problemHead(p, work) + crops(p.Statement, 'Enunciado') + (p.Note ? `<div class="note">${esc(p.Note)}</div>` : '')
+    + (plan ? '<div class="note">Solo el planteamiento: está resuelto en los apuntes. Escribe el método y las ecuaciones de partida, sin hacer las cuentas.</div>' : '')
+    + `<p class="muted">Léelo con calma: el tiempo empieza cuando pulses el botón. Referencia: ${p.Minutes} minutos.</p>`
+    + button('start', 'EMPEZAR', 'primary') + (p.HasSolution ? button('peek', 'Ver la solución sin intentarlo', 'quiet') + ' ' : '') + button('back', 'Volver', 'quiet');
+  show(html, {
+    start: async () => { work.StartedAt = new Date().toISOString(); state.drafts['problem:' + p.Id] = true; await Promise.all([saveWork(work), save()]); problemSolve(p, work, true); },
+    peek: async () => { work.Revealed = true; state.drafts['problem:' + p.Id] = true; await Promise.all([saveWork(work), save()]); problemFix(p, work); },
+    back: () => problemTopic(p.Topic)
+  });
+}
+const sheetTabs = (work, add) => `<div class="ink-tools sheets">${work.Sheets.map((s, i) => `<button type="button" class="chip" data-sheet="${i}" aria-pressed="${i === work.Cur}">Hoja ${i + 1}</button>`).join('')}${add && work.Sheets.length < MAX_SHEETS ? '<button type="button" class="chip" id="sheet-add">Añadir hoja</button>' : ''}</div>`;
+function wireSheets(work, again) {
+  view.querySelectorAll('[data-sheet]').forEach(b => b.addEventListener('click', guard(async () => { work.Cur = Number(b.dataset.sheet); await saveWork(work); again(); })));
+  const add = view.querySelector('#sheet-add');
+  if (add) add.addEventListener('click', guard(async () => { work.Sheets.push(newSheet()); work.Cur = work.Sheets.length - 1; await saveWork(work); again(); }));
+}
+// Botones que enseñan u ocultan un panel de la barra fija (enunciado, solución).
+function wirePanels(work) {
+  view.querySelectorAll('[data-panel]').forEach(b => b.addEventListener('click', () => {
+    const panel = view.querySelector('#' + b.dataset.panel), open = panel.hidden;
+    view.querySelectorAll('.panel').forEach(x => { x.hidden = true; }); panel.hidden = !open;
+    view.querySelectorAll('[data-panel]').forEach(x => x.setAttribute('aria-pressed', !view.querySelector('#' + x.dataset.panel).hidden));
+    work.Panel = open ? b.dataset.panel : '';
+  }));
+}
+
+function problemSolve(p, work, run) {
+  const running = run || clock.work === work;
+  const paint = () => { const c = view.querySelector('#clock'); if (!c) return; const ms = clockMs(work); c.textContent = clockText(ms); c.classList.toggle('over', ms > p.Minutes * 60000); };
+  const shown = work.Panel !== '';
+  const html = `<div class="workbar"><div class="ink-tools"><span class="clock" id="clock"></span>
+      <button type="button" class="chip" id="pause">${running ? 'Pausa' : 'CONTINUAR'}</button>
+      <button type="button" class="chip" data-panel="statement" aria-pressed="${shown}">Enunciado</button>
+      <span class="what">${badge(Object.assign({}, p, { Kind: work.Kind, Step: work.Step }))}${esc(p.Label)}</span></div>
+    ${inkTools('problem')}<div class="panel" id="statement" ${shown ? '' : 'hidden'}>${crops(p.Statement, 'Enunciado')}${p.Note ? `<p class="muted small">${esc(p.Note)}</p>` : ''}</div></div>`
+    + (running ? '' : '<div class="note">En pausa. Pulsa «CONTINUAR» para seguir escribiendo.</div>')
+    + sheetTabs(work, true) + `<div class="${running ? '' : 'paused'}">${inkCanvas}</div>`
+    + button('done', p.HasSolution ? 'HE TERMINADO · VER LA SOLUCIÓN' : 'HE TERMINADO · este problema no tiene solución en el material', 'primary')
+    + button('leave', 'Guardar y salir', 'quiet');
+  const again = () => problemSolve(p, work);
+  showWork(html, {
+    pause: async () => { if (clock.work === work) clockStop(); else await Promise.resolve(clockStart(work, paint)); await saveWork(work); again(); },
+    done: async () => {
+      clockStop(); work.Declared = true;
+      if (!p.HasSolution) return finishProblem(p, work, 'INTENTADO', null);
+      work.Revealed = true; work.Panel = 'solution'; await saveWork(work); problemFix(p, work);
+    },
+    leave: async () => { clockStop(); await saveWork(work); home(); }
+  });
+  if (running && clock.work !== work) clockStart(work, paint);
+  else if (running) { clearInterval(clock.timer); clockStart(work, paint); }
+  onLeave = () => { if (clock.work === work) { clockStop(); saveWork(work); } };
+  onHide = () => { if (clock.work === work) { clockStop(); saveWork(work); again(); } };
+  paint(); wirePanels(work); wireSheets(work, again);
+  inkEdit({ Ink: work.Sheets[work.Cur] }, () => {}, { save: () => saveWork(work) });
+}
+
+function problemFix(p, work) {
+  const panel = work.Panel === undefined ? 'solution' : work.Panel, chip = (id, text) => `<button type="button" class="chip" data-panel="${id}" aria-pressed="${panel === id}">${text}</button>`;
+  const written = work.Declared && work.Sheets.some(hasInk);
+  const html = `<div class="workbar"><div class="ink-tools">${work.Ms ? `<span class="clock">${clockText(work.Ms)}</span>` : ''}${chip('solution', 'Solución')}${chip('statement', 'Enunciado')}
+      <span class="what">${badge(Object.assign({}, p, { Kind: work.Kind, Step: work.Step }))}${esc(p.Label)}</span></div>
+    ${written ? inkTools('fix') : ''}
+    <div class="panel" id="solution" ${panel === 'solution' ? '' : 'hidden'}>${crops(p.Solution, 'Solución')}${p.Errata ? `<div class="note bad"><strong>Errata en la solución de TECAD</strong> · ${esc(p.Errata)}</div>` : ''}</div>
+    <div class="panel" id="statement" ${panel === 'statement' ? '' : 'hidden'}>${crops(p.Statement, 'Enunciado')}</div></div>`
+    + (written ? '<p class="muted">Compara y corrige en carmesí sobre lo que has escrito.</p>' + sheetTabs(work) + inkCanvas : work.Declared ? '<p class="muted">No has escrito nada en el iPad. Compara con lo que hayas hecho en papel.</p>' : '')
+    + (work.Declared ? '<h2>¿Cómo te ha salido?</h2>' + button('ok', 'Correcta', 'primary') + button('part', 'Parcial') + button('fail', 'Incorrecta') : button('seen', 'REGISTRAR · solución vista sin intentarlo', 'primary'))
+    + button('leave', 'Guardar y decidir después', 'quiet');
+  const rate = rating => () => problemCause(p, work, rating);
+  showWork(html, { ok: () => finishProblem(p, work, 'CORRECTA', null), part: rate('PARCIAL'), fail: rate('INCORRECTA'), seen: rate('VISTA'), leave: async () => { await saveWork(work); home(); } });
+  wirePanels(work); wireSheets(work, () => problemFix(p, work));
+  if (written) inkEdit({ Ink: work.Sheets[work.Cur] }, () => {}, { save: () => saveWork(work), fix: true });
+}
+function problemCause(p, work, rating) {
+  const list = (state.snap && state.snap.Causes) || [], handlers = { none: () => finishProblem(p, work, rating, null), back: () => problemFix(p, work) };
+  let html = `<h1>¿Por qué no ha salido?</h1><p class="muted">${esc(p.Label)}. La causa ajusta su Eco.</p>`;
+  list.forEach((c, i) => { html += button('cause-' + i, c.Name); handlers['cause-' + i] = () => finishProblem(p, work, rating, c.Code); });
+  show(html + button('none', 'Prefiero no indicar la causa', 'quiet') + ' ' + button('back', 'Volver a la corrección', 'quiet'), handlers);
+}
+async function finishProblem(p, work, rating, cause) {
+  const id = uid(), seconds = rating === 'VISTA' ? 0 : Math.round(work.Ms / 1000);
+  const ink = work.Sheets.filter(hasInk).map(s => ({ W: s.W, H: s.H, S: s.S.map(t => ({ C: t.color || 0, P: Array.from(t) })) }));
+  await db.set('e:' + id, ink);   // primero lo escrito: si algo falla después, no se pierde
+  state.events.push({ Id: id, Type: 'PROBLEM', At: new Date().toISOString(), StartedAt: work.StartedAt, Problem: p.Id, Topic: p.Topic, Rating: rating, Cause: cause, Kind: work.Kind, Step: work.Step, Seconds: seconds });
+  delete state.drafts['problem:' + p.Id]; await save(); await db.del('p:' + p.Id);
+  const name = { CORRECTA: 'Correcta', PARCIAL: 'Parcial', INCORRECTA: 'Incorrecta', VISTA: 'Solución vista', INTENTADO: 'Intentado' }[rating];
+  const more = problems().some(x => x.Topic === p.Topic && problemReady(x));
+  show(`<h1>Problema registrado</h1><div class="note ${rating === 'CORRECTA' || rating === 'INTENTADO' ? 'good' : 'bad'}">${esc(p.Label)} · ${name}${seconds ? ' · ' + clockText(seconds * 1000) : ''}</div>
+    <p class="muted">Cuando pases tus intentos al PC, la Torre lo apuntará en la Sala de problemas y lo añadirá a tu cuaderno en PDF.</p>`
+    + (more ? button('next', 'Otro problema de ' + shortTopic(p), 'primary') : '') + button('home', 'Volver a Hoy', more ? '' : 'primary'), { next: () => problemTopic(p.Topic), home });
 }
 
 function home() {
@@ -332,7 +514,7 @@ function home() {
   }
   const age = Math.round((parseDay(today()) - parseDay(isoDay(new Date(s.GeneratedAt)))) / 86400000);
   if (age >= 2) html += `<div class="note warn">Tu estado es del ${esc(longDay(isoDay(new Date(s.GeneratedAt))))}. Si has repasado Runas en el PC desde entonces, carga el estado nuevo para no repetir repasos.</div>`;
-  if (isRest(today())) html += `<div class="note">Hoy es tu día de descanso, así que no te toca nada. Si te apetece, puedes hacer una hoja de Runas: cuenta igual.</div>`;
+  if (isRest(today())) html += `<div class="note">Hoy es tu día de descanso, así que no te toca nada. Si te apetece, puedes hacer una hoja de Runas o algún problema: cuenta igual.</div>`;
 
   const due = dueRunes();
   html += '<h2>Repasos de Runas</h2>';
@@ -353,6 +535,8 @@ function home() {
     others.forEach((h, i) => { html += button('other-' + i, h.Name + ' · ' + h.Runes.length + ' Runas' + (h.NextDate ? (h.NextDate <= today() ? ' · te tocaba el ' : ' · vuelve el ') + longDay(h.NextDate) : '')); handlers2['other-' + i] = () => sheet(h); });
     html += '</details>';
   }
+
+  if (s.Problems && s.Problems.length) html += problemsHome(handlers2);
 
   if (!isRest(today())) html += '<h2>Estudiar</h2>' + button('catalog', 'Elegir fórmula · estudio libre');
 
@@ -556,18 +740,24 @@ picker.addEventListener('change', guard(async () => {
   for (const e of state.events) {
     const res = receipts.get(e.Id);
     const sheetName = e.Type === 'SHEET' && (snap.Sheets || []).find(x => x.Topic === e.Topic);
-    if (res && res !== APPLIED) state.notices.push({ what: (e.Type === 'SHEET' ? 'Hoja de Runas de ' + (sheetName ? sheetName.Name : e.Topic) : (e.Type === 'START' ? 'Empezar ' : 'Repaso de ') + (names.get(e.Key) || e.Key)) + ' (' + new Date(e.At).toLocaleString('es-ES', { dateStyle: 'short', timeStyle: 'short' }) + ')', reason: res });
+    const problemName = e.Type === 'PROBLEM' && ((state.snap && state.snap.Problems) || []).concat(snap.Problems || []).find(x => x.Id === e.Problem);
+    if (res && res !== APPLIED) state.notices.push({ what: (e.Type === 'PROBLEM' ? 'Problema ' + (problemName ? problemName.TopicName + ', ' + problemName.Label : e.Problem) : e.Type === 'SHEET' ? 'Hoja de Runas de ' + (sheetName ? sheetName.Name : e.Topic) : (e.Type === 'START' ? 'Empezar ' : 'Repaso de ') + (names.get(e.Key) || e.Key)) + ' (' + new Date(e.At).toLocaleString('es-ES', { dateStyle: 'short', timeStyle: 'short' }) + ')', reason: res });
   }
+  const gone = state.events.filter(e => receipts.has(e.Id) && e.Type === 'PROBLEM');
   state.events = state.events.filter(e => !receipts.has(e.Id));
   state.snap = snap;
-  await db.set('snap', snap); await save(); home();
+  await db.set('snap', snap); await save();
+  for (const e of gone) await db.del('e:' + e.Id);
+  home();
 }));
 
 async function exportEvents() {
   if (!state.events.length) return;
-  const batch = { Format: FORMAT, Device: 'iPad', ExportedAt: new Date().toISOString(), Events: state.events.map(({ Exported, ...e }) => e) };
+  // Lo escrito en los problemas se guarda aparte y se añade aquí.
+  const events = await Promise.all(state.events.map(async ({ Exported, ...e }) => e.Type === 'PROBLEM' ? { ...e, Sheets: (await db.get('e:' + e.Id)) || [] } : e));
+  const batch = { Format: FORMAT, Device: 'iPad', ExportedAt: new Date().toISOString(), Events: events };
   const name = 'intentos-' + stamp() + '.json';
-  const file = new File([JSON.stringify(batch, null, 1)], name, { type: 'application/json' });
+  const file = new File([JSON.stringify(batch)], name, { type: 'application/json' });
   if (navigator.canShare && navigator.canShare({ files: [file] })) {
     try { await navigator.share({ files: [file], title: name }); }
     catch (err) { if (err.name === 'AbortError') return; throw err; }
@@ -579,6 +769,10 @@ async function exportEvents() {
 }
 
 // ---------- Arranque ----------
+const hidden = () => { const f = onHide; if (f) f(); };
+document.addEventListener('visibilitychange', () => { if (document.hidden) hidden(); });
+window.addEventListener('pagehide', hidden);
+if (navigator.storage && navigator.storage.persist) navigator.storage.persist().catch(() => {});
 document.getElementById('home-link').addEventListener('click', () => state.snap ? home() : null);
 if ('serviceWorker' in navigator && (location.protocol === 'https:' || location.hostname === 'localhost')) navigator.serviceWorker.register('sw.js').catch(() => {});
 load().then(home).catch(err => { view.textContent = 'No se ha podido abrir el almacenamiento del iPad: ' + err.message; });

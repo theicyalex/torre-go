@@ -80,6 +80,25 @@ select { width: 100%; min-height: 48px; font: inherit; color: var(--text); backg
 .ink-tools .chip:disabled { opacity: .45; cursor: default; }
 .swatch { display: inline-block; width: 14px; height: 14px; margin-right: 8px; border-radius: 50%; background: var(--text); vertical-align: -2px; }
 .swatch.second { background: var(--cyan); }
+.swatch.fix { background: #f0627c; }
+
+/* Distintivos: primera vez, por repetir y repaso de un Eco. */
+.badge { display: inline-block; margin-right: 10px; padding: 2px 9px; border-radius: 6px; border: 1px solid; font: 600 13px/1.5 -apple-system, "Segoe UI", system-ui, sans-serif; letter-spacing: .3px; vertical-align: 2px; }
+.badge.new { color: var(--cyan); }
+.badge.repeat { color: #20180a; background: var(--gold); border-color: var(--gold); }
+.badge.echo { color: #1c1430; background: var(--amethyst); border-color: var(--amethyst); }
+
+/* Resolver un problema: más ancho y con la barra siempre a mano. */
+body.working main { max-width: 1080px; padding-top: 0; }
+body.working .top { position: static; }
+.workbar { position: sticky; top: 0; z-index: 2; background: var(--night); padding: max(10px, env(safe-area-inset-top)) 0 2px; margin-bottom: 12px; border-bottom: 1px solid var(--line); }
+.workbar .ink-tools { align-items: center; }
+.workbar .what { color: var(--silver); font-size: 16px; }
+.clock { font: 30px/1 "Retro", monospace; min-width: 92px; color: var(--cyan); }
+.clock.over { color: var(--gold); }
+.panel { max-height: 38vh; overflow: auto; -webkit-overflow-scrolling: touch; }
+.paused { opacity: .35; pointer-events: none; }
+[hidden] { display: none !important; }
 canvas.ink {
   display: block; width: 100%; margin: 0 0 14px; outline: 1px solid var(--line);
   background: linear-gradient(to right, rgba(163, 179, 196, .12) 1px, transparent 1px) -1px -1px, linear-gradient(to bottom, rgba(163, 179, 196, .12) 1px, transparent 1px) -1px -1px var(--night);
