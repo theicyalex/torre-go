@@ -29,7 +29,7 @@ function uiJustDone(t) {
 }
 const uiPendingMark = t => !t.Done && uiJustDone(t) || state.events.some(e => e.Type === 'PLAN' && e.Day === t.Plan && e.Key === t.Id);
 const uiTaskIcon = t => t.Kind === 'ORACLE' ? 'play' : t.Kind === 'RUNES' ? 'rune' : t.Kind === 'REVIEW' ? 'seal' : (t.Item || '').startsWith('L:') ? 'folder' : 'notebook';
-const uiMeta = t => [t.Block, t.Start, t.Minutes ? t.Minutes + ' min previstos' : '', t.Section === 'PENDIENTE' ? 'De un día anterior' : t.Section === 'ADELANTADO' ? 'Adelantada' : ''].filter(Boolean).map(esc).join(' · ');
+const uiMeta = t => [t.Block, t.Minutes ? t.Minutes + ' min previstos' : '', t.Section === 'PENDIENTE' ? 'De un día anterior' : t.Section === 'ADELANTADO' ? 'Adelantada' : ''].filter(Boolean).map(esc).join(' · ');
 function uiTaskRow(t, id) {
   const done = uiTaskDone(t);
   return `<button type="button" class="task-row ${done ? 'done' : ''}" id="${id}">${uiIcon(done ? 'check' : uiTaskIcon(t))}<span class="task-text"><strong>${esc(t.Title)}</strong><small>${uiMeta(t)}</small></span><span class="task-status">${uiPendingMark(t) ? (done ? 'HECHA · POR SINCRONIZAR' : 'POR SINCRONIZAR') : done ? 'HECHA' : 'PENDIENTE'}</span></button>`;
@@ -53,12 +53,22 @@ function renderToday() {
   if (age >= 2) html += `<div class="note warn">Este estado es del ${esc(longDay(isoDay(new Date(s.GeneratedAt))))}. Sincroniza para recibir los cambios del PC.</div>`;
   if (state.drafts.reading) { html += button('reading', 'Has vuelto de Drive · terminar lo que abriste', 'primary'); handlers.reading = reading; }
   const day = uiDay(today());
-  if (day) {
+  if (day && isRest(today())) {
+    // Igual que en el PC: en descanso no toca nada, pero se puede estudiar.
+    const left = day.Tasks.filter(t => !uiTaskDone(t));
+    html += '<section class="home-panel"><h2>Hoy es tu día libre</h2><p class="muted">Descansa: hoy no te toca nada. Si te apetece estudiar, lo que hagas cuenta igual.</p></section>';
+    if (left.length) {
+      html += `<details><summary>Ver lo que quedó pendiente · ${left.length === 1 ? '1 tarea' : left.length + ' tareas'}</summary><section class="home-panel task-list">`;
+      left.forEach((t, i) => { const id = 'today-task-' + i; html += uiTaskRow(t, id); handlers[id] = () => planTask(t); });
+      html += '</section></details>';
+    }
+    html += button('plan', 'Ver el plan completo', 'quiet');
+  } else if (day) {
     const tasks = day.Tasks, done = tasks.filter(uiTaskDone), left = tasks.filter(t => !uiTaskDone(t));
     const percent = tasks.length ? Math.round(done.length / tasks.length * 100) : 0;
     html += `<section class="home-panel"><div class="plan-heading"><h2>Tu plan de hoy</h2><span>${done.length} de ${tasks.length} tareas</span></div>`
       + (tasks.length ? `<div class="pixel-progress" role="progressbar" aria-label="Tareas hechas del plan de hoy" aria-valuemin="0" aria-valuemax="${tasks.length}" aria-valuenow="${done.length}"><span style="width:${percent}%"></span></div>` : '')
-      + `<p class="muted small">${tasks.length ? left.length ? 'Al terminar estas tareas, habrás completado tu jornada.' : 'Jornada completada. Ya has terminado tu plan de hoy.' : day.Rest || isRest(today()) ? 'Hoy es día de descanso.' : 'No hay tareas previstas para hoy.'}</p>`
+      + `<p class="muted small">${tasks.length ? left.length ? 'A tu ritmo: lo que no acabes hoy sigue mañana.' : 'Has hecho lo previsto para hoy. Si quieres, puedes adelantar.' : day.Rest || isRest(today()) ? 'Hoy es día de descanso.' : 'No hay tareas previstas para hoy.'}</p>`
       + (uiPlan().GeneratedDay !== today() ? '<p class="muted small">Previsión del último estado. Sincroniza para actualizar la distribución de tareas.</p>' : '') + '</section>';
     if (day.Note) html += `<p class="muted small day-note">${esc(day.Note)}</p>`;
     if (left.length) {
