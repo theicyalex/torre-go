@@ -130,6 +130,7 @@ Variables y unidades: ${esc(d.Variables)}${d.Notes ? '\n' + esc(d.Notes) : ''}</
 // ---------- Lienzo para el Apple Pencil ----------
 // Tinta = { H: alto, S: [trazo] }, y cada trazo = [x, y, presión, x, y, presión…]. El ancho siempre son INK_W unidades,
 // así el dibujo encaja igual con el iPad en vertical o en horizontal. Vive en el borrador y se borra al valorar la Runa.
+const INK_STEADY = .5; // estabilización: 1 = sin filtro; cuanto más bajo, más firme y con más retraso
 const INK_W = 720, INK_H = 420, INK_MORE = 240;
 const hasInk = ink => !!ink && ink.S.length > 0;
 const inkPad = () => `<div class="ink-tools" role="toolbar" aria-label="Herramientas del lienzo">
@@ -141,10 +142,17 @@ const inkPad = () => `<div class="ink-tools" role="toolbar" aria-label="Herramie
   </div><canvas class="ink" id="ink" role="img" aria-label="Lienzo para escribir la fórmula con el lápiz"></canvas>`;
 const inkCopy = () => '<canvas class="ink still" id="ink-copy" role="img" aria-label="Lo que has escrito con el lápiz"></canvas>';
 
+// Suavizado: curvas que pasan por los puntos medios, en vez de rectas de punto a punto.
 function inkSegment(ctx, s, i) {
-  const from = Math.max(0, i - 3);
+  const a = Math.max(0, i - 6), b = Math.max(0, i - 3);
   ctx.lineWidth = 1.2 + 2.6 * s[i + 2];
-  ctx.beginPath(); ctx.moveTo(s[from], s[from + 1]); ctx.lineTo(s[i], s[i + 1]); ctx.stroke();
+  ctx.beginPath(); ctx.moveTo((s[a] + s[b]) / 2, (s[a + 1] + s[b + 1]) / 2);
+  ctx.quadraticCurveTo(s[b], s[b + 1], (s[b] + s[i]) / 2, (s[b + 1] + s[i + 1]) / 2); ctx.stroke();
+}
+// El último medio tramo, hasta donde se levantó el lápiz.
+function inkTail(ctx, s) {
+  const i = s.length - 3, b = Math.max(0, i - 3);
+  ctx.beginPath(); ctx.moveTo((s[b] + s[i]) / 2, (s[b + 1] + s[i + 1]) / 2); ctx.lineTo(s[i], s[i + 1]); ctx.stroke();
 }
 function inkPaint(canvas, strokes, height) {
   const width = canvas.clientWidth; if (!width) return null;
@@ -154,7 +162,7 @@ function inkPaint(canvas, strokes, height) {
   const ctx = canvas.getContext('2d');
   ctx.setTransform(scale * dpr, 0, 0, scale * dpr, 0, 0);
   ctx.lineCap = ctx.lineJoin = 'round'; ctx.strokeStyle = '#14202e';
-  for (const s of strokes) for (let i = 0; i < s.length; i += 3) inkSegment(ctx, s, i);
+  for (const s of strokes) { for (let i = 0; i < s.length; i += 3) inkSegment(ctx, s, i); inkTail(ctx, s); }
   return ctx;
 }
 function inkWatch(canvas, paint) {
@@ -183,7 +191,7 @@ function inkEdit(draft, changed) {
   const canvas = view.querySelector('#ink'), tool = id => view.querySelector('#ink-' + id);
   const ink = draft.Ink || (draft.Ink = { H: INK_H, S: [] });
   const past = [];
-  let ctx, erasing = false, active = null, stroke = null, before = null, rubbed = null, penAt = 0;
+  let ctx, erasing = false, active = null, stroke = null, before = null, rubbed = null, raw = null, penAt = 0;
   const paint = () => { ctx = inkPaint(canvas, ink.S, ink.H) || ctx; };
   const sync = () => {
     tool('undo').disabled = !past.length && !ink.S.length; tool('clear').disabled = !ink.S.length;
@@ -203,15 +211,22 @@ function inkEdit(draft, changed) {
       if (left.length !== ink.S.length) { ink.S = left; paint(); }
       return;
     }
+    // Estabilización ligera: cada punto avanza solo una parte hacia el lápiz, y así se filtra el temblor.
+    const press = ev.pressure || .5, r = (v, m) => Math.round(v * m) / m;
+    if (!raw) raw = { sx: x, sy: y, sp: press };
+    raw.x = x; raw.y = y;
+    // Nunca se queda a más de 3 unidades del lápiz: así no redondea las letras escritas deprisa.
+    const gap = Math.hypot(x - raw.sx, y - raw.sy), go = gap ? Math.max(INK_STEADY, 1 - 3 / gap) : 0;
+    raw.sx += (x - raw.sx) * go; raw.sy += (y - raw.sy) * go; raw.sp += (press - raw.sp) * INK_STEADY;
     const n = stroke.length;
-    if (n && Math.hypot(x - stroke[n - 3], y - stroke[n - 2]) < .6) return;
-    stroke.push(x, y, Math.round((ev.pressure || .5) * 100) / 100);
+    if (n && Math.hypot(raw.sx - stroke[n - 3], raw.sy - stroke[n - 2]) < .6) return;
+    stroke.push(r(raw.sx, 10), r(raw.sy, 10), r(raw.sp, 100));
     inkSegment(ctx, stroke, n);
   };
   // Escriben el lápiz (y el ratón, en el PC). El dedo y la palma no pintan: el dedo desplaza la página.
   canvas.addEventListener('pointerdown', ev => {
     if (ev.pointerType === 'touch' || ev.button !== 0 || active !== null) return;
-    ev.preventDefault(); active = ev.pointerId; penAt = Date.now(); before = ink.S; rubbed = null; stroke = erasing ? null : [];
+    ev.preventDefault(); active = ev.pointerId; penAt = Date.now(); before = ink.S; rubbed = raw = null; stroke = erasing ? null : [];
     try { canvas.setPointerCapture(ev.pointerId); } catch { /* sin captura también se puede escribir */ }
     put(ev);
   });
@@ -224,7 +239,10 @@ function inkEdit(draft, changed) {
   const end = guard(async ev => {
     if (ev.pointerId !== active) return;
     active = null; penAt = Date.now();
-    if (stroke && stroke.length) ink.S = ink.S.concat([stroke]);
+    if (stroke && stroke.length) {
+      if (stroke.length > 3) stroke.push(raw.x, raw.y, stroke[stroke.length - 1]);
+      ink.S = ink.S.concat([stroke]); paint();
+    }
     stroke = null;
     if (ink.S !== before) { past.push(before); await commit(); }
   });
