@@ -562,7 +562,7 @@ function retoResult(r, event, next) {
 // ---------- Sincronización automática con Drive ----------
 // Permiso «drive.file»: la app solo ve los archivos que crea ella. Crea la carpeta «La Torre Go» con un estado.json vacío, que la
 // Torre del PC rellena, y deja ahí tus intentos. El identificador de cliente es público por diseño: no da acceso a nada por sí solo.
-let googleClient = '';
+let googleClient = '811738625414-l3cciubfjuk8o3bu6u3u6l7bceb6tg3j.apps.googleusercontent.com';
 const CLOUD_FOLDER = 'La Torre Go', DRIVE_SCOPE = 'https://www.googleapis.com/auth/drive.file', BATCH_LIMIT = 4000000;
 const cloud = Object.assign({ on: false, token: null, until: 0, folder: null, file: null, md5: null, ask: null, askAt: 0, silent: true, lastOk: null }, (() => { try { return JSON.parse(localStorage.getItem('torre-cloud')) || {}; } catch { return {}; } })());
 const sync = { running: false, tried: 0, failed: false, text: '', ready: null };
@@ -584,8 +584,8 @@ function cloudReturn() {
   history.replaceState(null, '', location.pathname);
   if (!cloud.ask || back.get('state') !== cloud.ask) return;
   const silent = cloud.askSilent; cloud.ask = null;
-  if (back.get('access_token') && (back.get('scope') || '').split(' ').includes(DRIVE_SCOPE)) { cloud.on = true; cloud.token = back.get('access_token'); cloud.until = Date.now() + (Number(back.get('expires_in')) - 120) * 1000; }
-  else if (silent) cloud.silent = false;   // Safari no deja renovarlo solo: a partir de ahora, con un toque
+  if (back.get('access_token') && (back.get('scope') || '').split(' ').includes(DRIVE_SCOPE)) { cloud.on = true; if (!silent && Date.now() - (cloud.silentAt || 0) > 86400000) cloud.silent = true; cloud.token = back.get('access_token'); cloud.until = Date.now() + (Number(back.get('expires_in')) - 120) * 1000; }
+  else if (silent) { cloud.silent = false; cloud.silentAt = Date.now(); }   // Safari no deja renovarlo solo: a partir de ahora, con un toque
   else sync.text = 'Google no ha dado el permiso. Puedes intentarlo otra vez.';
   keepCloud();
 }
