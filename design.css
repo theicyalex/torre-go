@@ -32,3 +32,5 @@ body.working #main-nav{display:none}body.working main{padding-bottom:32px}
 @media(prefers-reduced-motion:reduce){*{scroll-behavior:auto!important;animation:none!important;transition:none!important}}
 
 .header-sync{flex:none;min-height:44px;padding:8px 14px;border:2px solid var(--cyan);background:transparent;color:var(--cyan);font:inherit;font-size:14px;cursor:pointer;box-shadow:3px 3px 0 #070d16}.top .today{margin-left:auto}@media(max-width:900px){.top .today{display:none}.header-sync{margin-left:auto}}
+
+body.dashboard .top .today{display:none}
