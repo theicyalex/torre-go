@@ -39,3 +39,12 @@ body.dashboard .top .today{display:none}
 body.writing #main-nav{display:none}body.writing main{padding-bottom:48px}
 .choice{font-size:20px}.choices.long .choice{font-size:17px}
 .workbar{background:#080f1b}canvas.ink{border-radius:0}
+
+/* Progreso (0.10.130) */
+.progress-stack{display:flex;gap:0}.progress-stack>span{display:block;height:100%}
+.progress-days{list-style:none;margin:0;padding:0}.progress-days li{display:flex;justify-content:space-between;gap:16px;padding:8px 0;border-bottom:1px solid #304358;font-size:14px}.progress-days li:last-child{border-bottom:0}
+.flame-strip{display:grid;grid-template-columns:repeat(14,1fr);gap:4px;margin:6px 0 10px}.flame-day{height:26px;background:#0a1422;border:2px solid #34485c}
+.flame-day.flame-verde.lit{background:#7fd6a0;border-color:#a8ecc0}.flame-day.flame-amarillo.lit{background:var(--gold);border-color:#f0dba6}.flame-day.flame-azul.lit{background:#6f9ee6;border-color:#a3c2f2}.flame-day.flame-libre{background:#1b2531;border-style:dashed}.flame-day.today{outline:2px solid var(--cyan);outline-offset:2px}
+.progress-topic{padding:16px 20px;margin-bottom:14px}.progress-topic h3{margin:0 0 4px;font-size:17px}.progress-topic p{margin:4px 0}
+#main-nav{gap:14px}@media(max-width:650px){#main-nav button span{font-size:12px}}
+.key{display:inline-block;width:12px;height:12px;vertical-align:-1px;border:1px solid #070d16}

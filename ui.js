@@ -7,7 +7,7 @@ function uiNav(section) {
   if (section) uiSection = section;
   const nav = document.getElementById('main-nav'); if (!nav) return;
   nav.hidden = !state.snap;
-  const routes = [['home', 'Hoy', 'home', home], ['practice', 'Práctica', 'notebook', () => practice()], ['library', 'Biblioteca', 'folder', library], ['lessons', 'Clases', 'play', lessonList]];
+  const routes = [['home', 'Hoy', 'home', home], ['practice', 'Práctica', 'notebook', () => practice()], ['library', 'Biblioteca', 'folder', library], ['lessons', 'Clases', 'play', lessonList], ['progress', 'Progreso', 'armillary', () => progressScreen()]];
   nav.innerHTML = routes.map(([key, text, icon]) => `<button type="button" data-nav="${key}" ${key === uiSection ? 'aria-current="page"' : ''}>${uiIcon(icon)}<span>${text}</span></button>`).join('');
   routes.forEach(([key, , , fn]) => nav.querySelector(`[data-nav="${key}"]`).addEventListener('click', guard(fn)));
 }
@@ -164,3 +164,46 @@ function planTask(t, date = today()) {
   };
   show(html + button('back', 'Volver', 'quiet'), handlers); wireLinks();
 }
+
+// ---------- Progreso (Torre 0.10.130) ----------
+// Solo se consulta: lo calcula la Torre al sincronizar, igual que en su Observatorio y en la Llama del Éter.
+const PROGRESS_LEVEL = { VERDE: 'Verde · todo hecho', AMARILLO: 'Amarillo · versión mínima', AZUL: 'Azul · misión de entrada', LIBRE: 'Libre', '': 'Sin encender' };
+const PROGRESS_SUBJECTS = [['', 'Todas'], ['Física', 'Física'], ['Matemáticas', 'Matemáticas'], ['Meteorología', 'Meteorología'], ['Temas generales', 'Legislación']];
+const plural = (n, one, many) => n + ' ' + (n === 1 ? one : many);
+const hoursText = m => m >= 60 ? Math.floor(m / 60) + ' h' + (m % 60 ? ' ' + (m % 60) + ' min' : '') : m + ' min';
+function progressBar(parts, label) {
+  const total = parts.reduce((a, x) => a + x[0], 0) || 1;
+  return `<div class="pixel-progress progress-stack" role="img" aria-label="${esc(label)}">${parts.map(([n, color]) => n ? `<span style="width:${(100 * n / total).toFixed(2)}%;background:${color}"></span>` : '').join('')}</div>`;
+}
+function progressScreen(subject) {
+  const g = state.snap && state.snap.Progress;
+  if (subject === undefined) subject = state.drafts['progress-subject'] || '';
+  if (!g) { show('<h1>Progreso</h1><p class="muted">Este estado aún no trae el progreso. Abre la Torre con la versión 0.10.130 o posterior y vuelve a sincronizar.</p>', {}); uiNav('progress'); return; }
+  const week = g.Days.filter(d => d.Date >= mondayOf(today()) && d.Date <= today());
+  const weekMinutes = week.reduce((a, d) => a + d.Minutes, 0);
+  let html = `<h1>Progreso</h1><p class="muted small">Calculado por la Torre el ${esc(new Date(state.snap.GeneratedAt).toLocaleString('es-ES', { dateStyle: 'long', timeStyle: 'short' }))}. Lo que hagas aquí aparece al sincronizar.</p>`;
+  html += '<section class="home-panel"><h2>Esta semana</h2>';
+  if (g.WeekPercent >= 0) html += `<p>Plan cumplido: <strong>${g.WeekPercent} %</strong></p>` + progressBar([[g.WeekPercent, 'var(--cyan)'], [100 - g.WeekPercent, 'transparent']], 'Plan cumplido esta semana: ' + g.WeekPercent + ' %');
+  html += `<p>Tiempo de estudio: <strong>${hoursText(weekMinutes)}</strong></p>`;
+  html += '<ul class="progress-days">' + week.map(d => `<li><span>${esc(longDay(d.Date))}</span><span>${d.Minutes ? hoursText(d.Minutes) : '—'}${d.Planned ? ` · plan ${d.Done} de ${d.Planned} min` : ''}</span></li>`).join('') + '</ul></section>';
+  if (g.FlameCounted) {
+    html += `<section class="home-panel"><h2>La Llama del Éter</h2><p>Encendida <strong>${g.FlameLit} de ${g.FlameCounted}</strong> días de plan en los últimos 14 · objetivo: ${g.FlameGoal}. Los días libres no cuentan.</p>`
+      + '<div class="flame-strip">' + g.Days.map(d => `<span class="flame-day flame-${(d.Level || 'none').toLowerCase()}${d.Lit ? ' lit' : ''}${d.Today ? ' today' : ''}" title="${esc(longDay(d.Date) + ' · ' + (PROGRESS_LEVEL[d.Level] || d.Level))}"></span>`).join('') + '</div>'
+      + '<p class="muted small">Verde: todo hecho · amarillo: versión mínima · azul: misión de entrada · gris: libre.</p></section>';
+  }
+  html += `<section class="home-panel"><h2>Temario</h2><p>Estudiado: <strong>${g.Studied} de ${g.Total}</strong> temas (${g.StudiedPercent.toLocaleString('es-ES')} %) · dominado: <strong>${g.Mastered}</strong> (${g.MasteredPercent.toLocaleString('es-ES')} %)</p>`
+    + progressBar([[g.MasteredPercent, 'var(--amethyst)'], [g.StudiedPercent - g.MasteredPercent, 'var(--cyan)'], [100 - g.StudiedPercent, 'transparent']], 'Temario estudiado ' + g.StudiedPercent + ' %') + '<p class="muted small">El porcentaje tiene en cuenta el peso de cada tema. «Estudiado» llega con el sello del tema.</p></section>';
+  html += '<h2 class="section-heading">Temas</h2><p class="muted small"><span class="key" style="background:var(--cyan)"></span> sólido · <span class="key" style="background:var(--amethyst)"></span> en progreso · <span class="key" style="background:var(--crimson)"></span> frágil</p>' + `<div class="chips" role="toolbar" aria-label="Asignatura">${PROGRESS_SUBJECTS.map(x => `<button type="button" class="chip" data-progress-subject="${esc(x[0])}" aria-pressed="${x[0] === subject}">${x[1]}</button>`).join('')}</div>`;
+  const topics = g.Topics.filter(t => !subject || t.Area.startsWith(subject));
+  if (!topics.length) html += '<p class="muted">Todavía no has trabajado ningún tema de esta asignatura.</p>';
+  topics.forEach(t => {
+    const n = t.Solid + t.Progress + t.Fragile;
+    html += `<section class="home-panel progress-topic"><h3>${esc(t.Name)}</h3><p class="muted small">${esc(t.Mastered ? 'Consolidado' : t.State === 'Sin empezar' && n ? 'Sin empezar en el plan' : t.State)}${t.Studied && !t.Mastered && t.State !== 'Estudiado' ? ' · estudiado' : ''}</p>`
+      + (n ? progressBar([[t.Solid, 'var(--cyan)'], [t.Progress, 'var(--amethyst)'], [t.Fragile, 'var(--crimson)']], `${plural(t.Solid, 'sólido', 'sólidos')}, ${t.Progress} en progreso, ${plural(t.Fragile, 'frágil', 'frágiles')}`)
+        + `<p class="small">${plural(t.Fragile, 'frágil', 'frágiles')} · ${t.Progress} en progreso · ${plural(t.Solid, 'sólido', 'sólidos')}</p>` : '<p class="muted small">Aún sin resultados de tests, Runas ni problemas.</p>') + '</section>';
+  });
+  html += '<p class="muted small">Cada concepto, pregunta de test, fórmula y problema se sigue por separado. Frágil: el último intento falló, o hubo dos fallos en una semana. Sólido: aciertos a la primera y sin ayuda en dos días distintos.</p>';
+  show(html, {}); document.body.classList.add('dashboard'); uiNav('progress');
+  view.querySelectorAll('[data-progress-subject]').forEach(b => b.addEventListener('click', () => { state.drafts['progress-subject'] = b.dataset.progressSubject; save(); progressScreen(b.dataset.progressSubject); }));
+}
+const mondayOf = day => { const d = parseDay(day); d.setDate(d.getDate() - (d.getDay() + 6) % 7); return isoDay(d); };
