@@ -169,6 +169,13 @@ function planTask(t, date = today()) {
 // Solo se consulta: lo calcula la Torre al sincronizar, igual que en su Observatorio y en la Llama del Éter.
 const PROGRESS_LEVEL = { VERDE: 'Verde · todo hecho', AMARILLO: 'Amarillo · versión mínima', AZUL: 'Azul · misión de entrada', LIBRE: 'Libre', '': 'Sin encender' };
 const PROGRESS_SUBJECTS = [['', 'Todas'], ['Física', 'Física'], ['Matemáticas', 'Matemáticas'], ['Meteorología', 'Meteorología'], ['Temas generales', 'Legislación']];
+// Porcentajes enteros que siempre suman 100 (se reparte el resto a los decimales mayores).
+function percents(counts) {
+  const total = counts.reduce((a, x) => a + x, 0); if (!total) return counts.map(() => 0);
+  const raw = counts.map(x => 100 * x / total), out = raw.map(Math.floor); let left = 100 - out.reduce((a, x) => a + x, 0);
+  raw.map((x, i) => [x - out[i], i]).sort((a, b) => b[0] - a[0]).forEach(([, i]) => { if (left > 0) { out[i]++; left--; } });
+  return out;
+}
 const plural = (n, one, many) => n + ' ' + (n === 1 ? one : many);
 const hoursText = m => m >= 60 ? Math.floor(m / 60) + ' h' + (m % 60 ? ' ' + (m % 60) + ' min' : '') : m + ' min';
 function progressBar(parts, label) {
@@ -200,9 +207,9 @@ function progressScreen(subject) {
     const n = t.Solid + t.Progress + t.Fragile;
     html += `<section class="home-panel progress-topic"><h3>${esc(t.Name)}</h3><p class="muted small">${esc(t.Mastered ? 'Consolidado' : t.State === 'Sin empezar' && n ? 'Sin empezar en el plan' : t.State)}${t.Studied && !t.Mastered && t.State !== 'Estudiado' ? ' · estudiado' : ''}</p>`
       + (n ? progressBar([[t.Solid, 'var(--cyan)'], [t.Progress, 'var(--amethyst)'], [t.Fragile, 'var(--crimson)']], `${plural(t.Solid, 'sólido', 'sólidos')}, ${t.Progress} en progreso, ${plural(t.Fragile, 'frágil', 'frágiles')}`)
-        + `<p class="small">${plural(t.Fragile, 'frágil', 'frágiles')} · ${t.Progress} en progreso · ${plural(t.Solid, 'sólido', 'sólidos')}</p>` : '<p class="muted small">Aún sin resultados de tests, Runas ni problemas.</p>') + '</section>';
+        + `<p class="small">${plural(n, 'elemento', 'elementos')}: ${(([a, b, c]) => `${a} % sólidos · ${b} % en progreso · ${c} % frágiles`)(percents([t.Solid, t.Progress, t.Fragile]))}</p>` : '<p class="muted small">Aún sin resultados de tests, Runas ni problemas.</p>') + '</section>';
   });
-  html += '<p class="muted small">Cada concepto, pregunta de test, fórmula y problema se sigue por separado. Frágil: el último intento falló, o hubo dos fallos en una semana. Sólido: aciertos a la primera y sin ayuda en dos días distintos.</p>';
+  html += '<p class="muted small">Cada elemento es algo que la Torre sigue por separado: un concepto, una pregunta de test, una fórmula en cada modalidad, un tipo de problema o un problema. Frágil: el último intento falló, o hubo dos fallos en una semana. Sólido: aciertos a la primera y sin ayuda en dos días distintos.</p>';
   show(html, {}); document.body.classList.add('dashboard'); uiNav('progress');
   view.querySelectorAll('[data-progress-subject]').forEach(b => b.addEventListener('click', () => { state.drafts['progress-subject'] = b.dataset.progressSubject; save(); progressScreen(b.dataset.progressSubject); }));
 }
