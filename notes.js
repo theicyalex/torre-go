@@ -1,5 +1,5 @@
 // Notas de estudio (15/12/2026): dudas, bugs, ideas y notas de cada día, con fotos o capturas.
-// Se guardan en el iPad y se suben a Drive › La Torre Go › Notas como un .md por día (dd_mm_aaaa.md) con sus imágenes al lado.
+// Se guardan en el iPad y se suben a la carpeta La Torre Go (donde esté; desde el 15/12 en Opos) › Notas como un .md por día (dd_mm_aaaa.md) con sus imágenes al lado.
 // Solo de la app: la Torre no las lee; las revisa Claude, igual que el documento de notas del PC.
 'use strict';
 const NOTE_KINDS = ['Duda', 'Bug', 'Idea', 'Nota'];
@@ -72,7 +72,7 @@ async function notesPush() {
 async function notesScreen(day = today()) {
   await notesLoad();
   const d = notes.days[day], entries = d ? d.Entries : [], handlers = {}, isToday = day === today();
-  let html = `<h1>Notas${isToday ? ' de hoy' : ''}</h1><p class="muted">${esc(longDay(day))} · dudas, bugs e ideas para revisar con Claude. Se guardan en Drive › La Torre Go › ${NOTE_FOLDER}.</p>`;
+  let html = `<h1>Notas${isToday ? ' de hoy' : ''}</h1><p class="muted">${esc(longDay(day))} · dudas, bugs e ideas para revisar con Claude. Se guardan en tu Drive, en la carpeta La Torre Go › ${NOTE_FOLDER}.</p>`;
   if (isToday) {
     html += '<section class="home-panel"><h2>Nueva nota</h2><div class="chips" role="radiogroup" aria-label="Tipo de nota">'
       + NOTE_KINDS.map(k => `<button type="button" class="chip" data-note-kind="${k}" aria-pressed="${k === noteKind}">${k}</button>`).join('') + '</div>'
