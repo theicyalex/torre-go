@@ -1,5 +1,5 @@
 // La Torre Go (antes, Torre de bolsillo) · app del iPad para La Torre del Éter.
-// La Torre del PC manda: deja estado.json en Google Drive (La Torre iPad) y aquí solo se registran intentos.
+// La Torre del PC manda: deja estado.json en Google Drive (Opos › La Torre Go) y aquí solo se registran intentos.
 // Los intentos vuelven al PC como intentos-*.json; la Torre los aplica con sus reglas, una sola vez y en orden.
 'use strict';
 
@@ -1258,7 +1258,7 @@ picker.addEventListener('change', guard(async () => {
 }));
 async function loadState(text, auto) {
   let snap;
-  try { snap = JSON.parse(text.replace(/^\ufeff/, '')); } catch { throw new Error('Este archivo no se puede leer. Elige el estado.json de la carpeta La Torre iPad.'); }
+  try { snap = JSON.parse(text.replace(/^\ufeff/, '')); } catch { throw new Error('Este archivo no se puede leer. Elige el estado.json de la carpeta La Torre Go.'); }
   if (snap && Array.isArray(snap.Events)) throw new Error('Este es un archivo de intentos. Elige el estado.json.');
   if (!snap || snap.Format !== FORMAT || !Array.isArray(snap.Formulas) || !Array.isArray(snap.Runes)) throw new Error('Este archivo no es un estado de la Torre, o es de otra versión.');
   const older = state.snap && snap.GeneratedAt < state.snap.GeneratedAt; if (older && auto) return home();

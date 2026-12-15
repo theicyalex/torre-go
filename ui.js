@@ -46,7 +46,7 @@ function renderToday() {
   html += uiNotices(handlers);
   if (!s) {
     html += '<section class="home-panel"><h2>Bienvenido a la Torre</h2><p class="muted">Conecta con Drive para recibir tu plan, tus materiales y tu progreso del PC.</p>' + cloudHome(handlers)
-      + '<details><summary>Cargar el estado a mano</summary><p class="muted">Elige estado.json de Google Drive › Mi unidad › Opos › La Torre iPad.</p>' + button('load', 'Cargar estado') + '</details></section>';
+      + '<details><summary>Cargar el estado a mano</summary><p class="muted">Elige estado.json de Google Drive › Mi unidad › Opos › La Torre Go.</p>' + button('load', 'Cargar estado') + '</details></section>';
     show(html, handlers); document.body.classList.add('dashboard'); uiNav('home'); return;
   }
   const age = Math.round((parseDay(today()) - parseDay(isoDay(new Date(s.GeneratedAt)))) / 86400000);
@@ -96,7 +96,7 @@ function syncScreen() {
   let html = '<h1>Sincronización</h1>' + cloudHome(handlers);
   if (state.snap) html += `<p class="muted small">Estado del PC: ${esc(new Date(state.snap.GeneratedAt).toLocaleString('es-ES'))}</p>`;
   html += `<p>${state.events.length ? 'Tienes registros guardados en el iPad pendientes de confirmar en el PC.' : 'No hay registros pendientes.'}</p>`;
-  if (state.events.length) html += button('export', 'Guardar registros a mano') + '<p class="muted small">Guárdalos en Google Drive › Mi unidad › Opos › La Torre iPad. No se borran hasta recibir la confirmación del PC.</p>';
+  if (state.events.length) html += button('export', 'Guardar registros a mano') + '<p class="muted small">Guárdalos en Google Drive › Mi unidad › Opos › La Torre Go. No se borran hasta recibir la confirmación del PC.</p>';
   html += button('load', 'Cargar estado nuevo') + button('back', 'Volver a Hoy', 'quiet');
   show(html, handlers);
 }
