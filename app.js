@@ -884,6 +884,7 @@ async function cloudSync(manual) {
   sync.running = true; sync.tried = Date.now(); sync.text = 'Sincronizando con Drive…'; cloudPaint();
   try {
     const info = await cloudInfo(), sent = await cloudPush();
+    try { await notesPush(); } catch (err) { console.warn('Notas: ' + (err.message || err)); }   // las notas no paran la sincronización
     if (Number(info.size) < 100) sync.text = 'Conectado. Falta que la Torre del PC deje tu estado: ábrela o ciérrala una vez.';
     else {
       if (info.md5Checksum !== cloud.md5) { sync.ready = await (await drive('drive/v3/files/' + cloud.file + '?alt=media')).text(); cloud.md5 = info.md5Checksum; }

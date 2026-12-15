@@ -7,7 +7,7 @@ function uiNav(section) {
   if (section) uiSection = section;
   const nav = document.getElementById('main-nav'); if (!nav) return;
   nav.hidden = !state.snap;
-  const routes = [['home', 'Hoy', 'home', home], ['practice', 'Práctica', 'notebook', () => practice()], ['library', 'Biblioteca', 'folder', library], ['lessons', 'Clases', 'play', lessonList], ['progress', 'Progreso', 'armillary', () => progressScreen()]];
+  const routes = [['home', 'Hoy', 'home', home], ['practice', 'Práctica', 'notebook', () => practice()], ['library', 'Biblioteca', 'folder', library], ['lessons', 'Clases', 'play', lessonList], ['progress', 'Progreso', 'armillary', () => progressScreen()], ['notes', 'Notas', 'rune', () => notesScreen()]];
   nav.innerHTML = routes.map(([key, text, icon]) => `<button type="button" data-nav="${key}" ${key === uiSection ? 'aria-current="page"' : ''}>${uiIcon(icon)}<span>${text}</span></button>`).join('');
   routes.forEach(([key, , , fn]) => nav.querySelector(`[data-nav="${key}"]`).addEventListener('click', guard(fn)));
 }
