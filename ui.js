@@ -12,6 +12,8 @@ function uiNav(section) {
   routes.forEach(([key, , , fn]) => nav.querySelector(`[data-nav="${key}"]`).addEventListener('click', guard(fn)));
 }
 const uiPlan = () => state.snap && state.snap.Plan;
+// La misión de entrada va siempre la primera, como en la Torre del PC (petición del usuario, 15/12/2026).
+const uiDayTasks = day => [...day.Tasks.filter(t => t.Kind === 'ENTRY'), ...day.Tasks.filter(t => t.Kind !== 'ENTRY')];
 const uiDay = date => uiPlan() && uiPlan().Days.find(d => d.Date === date);
 function uiTaskDone(t) {
   const local = state.events.filter(e => e.Type === 'PLAN' && e.Day === t.Plan && e.Key === t.Id).slice(-1)[0];
@@ -21,7 +23,7 @@ function uiTaskDone(t) {
 function uiJustDone(t) {
   const item = t.Item || '', reto = item.match(/^S:RETO:([A-Z]+-\d+):(A\d+)$/), ended = key => state.events.some(e => e.Type === 'FIN' && e.Key === key && isoDay(new Date(e.At)) === today());
   if (item.startsWith('L:') && !item.endsWith(':lectura') && ended(item)) {
-    const day = uiDay(today()), first = day && day.Tasks.find(x => x.Item === item && !x.Done);
+    const day = uiDay(today()), first = day && uiDayTasks(day).find(x => x.Item === item && !x.Done);
     return first ? first.Plan === t.Plan && first.Id === t.Id : true;
   }
   if (reto) { const mine = retos().filter(r => r.Kind === 'NUEVO' && r.Topic === 'AEMET2026-' + reto[1] && r.Apartado === reto[2]); return mine.length > 0 && mine.every(retoSent); }
@@ -55,7 +57,7 @@ function renderToday() {
   const day = uiDay(today());
   if (day && isRest(today())) {
     // Igual que en el PC: en descanso no toca nada, pero se puede estudiar.
-    const left = day.Tasks.filter(t => !uiTaskDone(t));
+    const left = uiDayTasks(day).filter(t => !uiTaskDone(t));
     html += '<section class="home-panel"><h2>Hoy es tu día libre</h2><p class="muted">Descansa: hoy no te toca nada. Si te apetece estudiar, lo que hagas cuenta igual.</p></section>';
     if (left.length) {
       html += `<details><summary>Ver lo que quedó pendiente · ${left.length === 1 ? '1 tarea' : left.length + ' tareas'}</summary><section class="home-panel task-list">`;
@@ -64,7 +66,7 @@ function renderToday() {
     }
     html += button('plan', 'Ver el plan completo', 'quiet');
   } else if (day) {
-    const tasks = day.Tasks, done = tasks.filter(uiTaskDone), left = tasks.filter(t => !uiTaskDone(t));
+    const tasks = uiDayTasks(day), done = tasks.filter(uiTaskDone), left = tasks.filter(t => !uiTaskDone(t));
     const percent = tasks.length ? Math.round(done.length / tasks.length * 100) : 0;
     html += `<section class="home-panel"><div class="plan-heading"><h2>Tu plan de hoy</h2><span>${done.length} de ${tasks.length} tareas</span></div>`
       + (tasks.length ? `<div class="pixel-progress" role="progressbar" aria-label="Tareas hechas del plan de hoy" aria-valuemin="0" aria-valuemax="${tasks.length}" aria-valuenow="${done.length}"><span style="width:${percent}%"></span></div>` : '')
@@ -109,8 +111,8 @@ function planScreen(date = today()) {
     if (day.Note) html += `<p class="muted">${esc(day.Note)}</p>`;
     if (day.Minimum) html += `<div class="note">Mínimo del día: ${esc(day.Minimum)}</div>`;
     html += '<section class="home-panel task-list">';
-    day.Tasks.forEach((t, i) => { const id = 'plan-task-' + i; html += uiTaskRow(t, id); handlers[id] = () => planTask(t, date); });
-    html += day.Tasks.length ? '</section>' : '<p class="muted">No hay tareas previstas.</p></section>';
+    uiDayTasks(day).forEach((t, i) => { const id = 'plan-task-' + i; html += uiTaskRow(t, id); handlers[id] = () => planTask(t, date); });
+    html += uiDayTasks(day).length ? '</section>' : '<p class="muted">No hay tareas previstas.</p></section>';
     if (day.Moved.length) html += '<details><summary>Pasan a otro día · ' + day.Moved.length + '</summary>' + day.Moved.map(m => `<p class="muted small">${esc(longDay(m.To))} · ${esc(m.Task.Title)}</p>`).join('') + '</details>';
     if (day.Extra.length) { html += '<details><summary>Extra · fuera de la jornada · ' + day.Extra.length + '</summary>'; day.Extra.forEach((t, i) => { const id = 'extra-task-' + i; html += uiTaskRow(t, id); handlers[id] = () => planTask(t, date); }); html += '</details>'; }
   }
