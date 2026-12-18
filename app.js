@@ -541,32 +541,34 @@ function retoIntro(r, count, next) {
 function reto(next) {
   const left = next(), r = left[0]; if (!r) return home();
   studying(r.Kind === 'ECO' ? 'REPASO' : 'RETO');
-  let pick = null;
+  let pick = null; const work = {};   // lo escrito con el lápiz: se enseña en la corrección (petición del usuario, 17/12/2026)
   const workshop = r.Kind === 'TALLER';
   const html = `<h1>${workshop ? 'Taller de transferencia' : badge(r) + esc(shortTopic(r))}</h1><p class="muted">${workshop ? 'Reconoce tú qué herramienta necesitas' : esc(r.Kind === 'ECO' ? r.Label : r.Title + ' · ' + r.Label)}${r.Exam && !workshop && r.Exam !== r.Label ? ' · ' + esc(r.Exam) : ''} · ${left.length === 1 ? 'el último' : 'quedan ' + left.length}</p>`
     + crops(r.Image, 'Pregunta') + `<div class="choices" role="radiogroup" aria-label="Respuesta">${r.Choices.map((c, i) => `<button type="button" class="chip choice" role="radio" aria-checked="false" data-choice="${i}">${esc(c)}</button>`).join('')}</div>`
     + '<p class="error-box" id="problem"></p>' + button('check', 'COMPROBAR', 'primary')
-    + '<p class="muted small">Para operar, si lo necesitas. No se guarda.</p>' + inkPad() + button('back', 'Volver a Hoy', 'quiet');
+    + '<p class="muted small">Para operar, si lo necesitas. Lo verás en la corrección.</p>' + inkPad() + button('back', 'Volver a Hoy', 'quiet');
   show(html, {
     check: async () => {
       if (pick === null) { view.querySelector('#problem').textContent = 'Elige una opción.'; return; }
       const event = { Id: uid(), Type: 'RETO', At: new Date().toISOString(), Topic: r.Topic, Apartado: r.Apartado || null, Question: r.Question, Kind: r.Kind, EchoId: r.EchoId || null, Mission: r.Mission || null, Response: r.Choices[pick], Cause: null };
-      state.events.push(event); if (workshop && left.length === 1) finished('TRANSFER'); await save(); retoResult(r, event, next);
+      state.events.push(event); if (workshop && left.length === 1) finished('TRANSFER'); await save(); retoResult(r, event, next, work);
     },
     back: home
   });
   view.querySelectorAll('[data-choice]').forEach(b => b.addEventListener('click', () => {
     pick = Number(b.dataset.choice); view.querySelectorAll('[data-choice]').forEach(x => x.setAttribute('aria-checked', x === b)); view.querySelector('#problem').textContent = '';
   }));
-  inkEdit({}, () => {}, { save: async () => {} });
+  inkEdit(work, () => {}, { save: async () => {} });
 }
-function retoResult(r, event, next) {
+// Lo que escribiste con el lápiz antes de comprobar, encima de la solución para compararlo.
+const inkShown = work => work && hasInk(work.Ink) ? '<h2>Lo que escribiste</h2>' + inkCopy() : '';
+function retoResult(r, event, next, work) {
   const ok = event.Response === r.Answer, causes = (state.snap && state.snap.Causes) || [], more = next().length;
   let html = `<h1>${ok ? 'Respuesta correcta' : 'Respuesta incorrecta'}</h1><div class="note ${ok ? 'good' : 'bad'}">${ok ? 'La correcta es ' + esc(r.Answer) + '.' : 'Has elegido ' + esc(event.Response) + ' La correcta es ' + esc(r.Answer)}</div>` + (r.Kind === 'TALLER' ? `<p class="muted">Venía de ${esc(shortTopic(r))} · ${esc(r.Title || '')}</p>` : '') + crops(r.Image, 'Pregunta')
-    + (r.Solution.length ? '<h2>Solución</h2>' + crops(r.Solution, 'Solución') : '');
+    + inkShown(work) + (r.Solution.length ? '<h2>Solución</h2>' + crops(r.Solution, 'Solución') : '');
   if (!ok) html += '<h2>¿Por qué la has fallado?</h2><p class="muted">Es opcional. La causa ajusta su Eco.</p><div class="chips" id="causes">' + causes.map(c => `<button type="button" class="chip" aria-pressed="${event.Cause === c.Code}" data-cause="${esc(c.Code)}">${esc(c.Name)}</button>`).join('') + '</div>';
   html += more ? button('next', 'SIGUIENTE', 'primary') + button('home', 'Volver a Hoy', 'quiet') : button('home', 'HECHO · volver a Hoy', 'primary');
-  show(html, { next: () => reto(next), home });
+  show(html, { next: () => reto(next), home }); if (inkShown(work)) inkStill(work.Ink);
   openEvent = event; onLeave = () => { openEvent = null; };
   view.querySelectorAll('[data-cause]').forEach(b => b.addEventListener('click', guard(async () => {
     event.Cause = event.Cause === b.dataset.cause ? null : b.dataset.cause; await save();
@@ -692,23 +694,23 @@ function unitQuestion(u) {
   const d = state.drafts[unitKey(u)] || { Answers: [] }, q = u.Items[d.Answers.length];
   if (!q) return unitEnd(u, d);
   studying('REPASO');
-  let pick = null;
+  let pick = null; const work = {};
   show(`<h1>${u.Phase === 'LARGO' ? 'Repaso largo' : 'Consolidar el sello'}</h1><p class="muted">${esc(unitTitle(u))} · ${esc(u.Label)} · ${d.Answers.length + 1} de ${u.Items.length} · sin pistas</p>` + crops(q.Image, 'Pregunta')
     + `<div class="choices" role="radiogroup" aria-label="Respuesta">${q.Choices.map(c => `<button type="button" class="chip choice" role="radio" aria-checked="false" data-choice="${esc(c)}">${esc(c)}</button>`).join('')}</div><p class="error-box" id="problem"></p>`
-    + button('check', 'COMPROBAR', 'primary') + '<p class="muted small">Para operar, si lo necesitas. No se guarda.</p>' + inkPad() + button('back', 'Dejarlo para luego', 'quiet'), {
+    + button('check', 'COMPROBAR', 'primary') + '<p class="muted small">Para operar, si lo necesitas. Lo verás en la corrección.</p>' + inkPad() + button('back', 'Dejarlo para luego', 'quiet'), {
     check: async () => {
       if (!pick) { view.querySelector('#problem').textContent = 'Elige una opción.'; return; }
       const ok = pick === q.Answer, a = { Question: q.Question, Response: pick, Cause: null, Outcome: ok || u.Phase !== 'LARGO' ? null : 'SIGNIFICATIVO' };
-      d.Answers.push(a); state.drafts[unitKey(u)] = d; await save(); unitResult(u, q, a, ok);
+      d.Answers.push(a); state.drafts[unitKey(u)] = d; await save(); unitResult(u, q, a, ok, work);
     }, back: home });
-  wireChoices(v => { pick = v; }); inkEdit({}, () => {}, { save: async () => {} });
+  wireChoices(v => { pick = v; }); inkEdit(work, () => {}, { save: async () => {} });
 }
-function unitResult(u, q, a, ok) {
+function unitResult(u, q, a, ok, work) {
   const last = state.drafts[unitKey(u)].Answers.length >= u.Items.length, options = u.Phase === 'LARGO' ? [['SIGNIFICATIVO', 'Olvido o confusión de concepto'], ['MENOR', 'Descuido: cálculo, lectura o errata']] : ((state.snap && state.snap.Causes) || []).map(c => [c.Code, c.Name]);
   const field = u.Phase === 'LARGO' ? 'Outcome' : 'Cause';
-  show(`<h1>${ok ? 'Respuesta correcta' : 'Respuesta incorrecta'}</h1><div class="note ${ok ? 'good' : 'bad'}">${ok ? 'La correcta es ' + esc(q.Answer) : 'Has elegido ' + esc(a.Response) + ' La correcta es ' + esc(q.Answer)}</div>` + crops(q.Image, 'Pregunta') + (q.Solution.length ? '<h2>Solución</h2>' + crops(q.Solution, 'Solución') : '')
+  show(`<h1>${ok ? 'Respuesta correcta' : 'Respuesta incorrecta'}</h1><div class="note ${ok ? 'good' : 'bad'}">${ok ? 'La correcta es ' + esc(q.Answer) : 'Has elegido ' + esc(a.Response) + ' La correcta es ' + esc(q.Answer)}</div>` + crops(q.Image, 'Pregunta') + inkShown(work) + (q.Solution.length ? '<h2>Solución</h2>' + crops(q.Solution, 'Solución') : '')
     + (ok ? '' : `<h2>¿Por qué la has fallado?</h2><p class="muted">${u.Phase === 'LARGO' ? 'Un descuido no reinicia nada. Un olvido abre el Eco de esta pregunta.' : 'Es opcional.'}</p><div class="chips">${options.map(([code, name]) => `<button type="button" class="chip" aria-pressed="${a[field] === code}" data-why="${esc(code)}">${esc(name)}</button>`).join('')}</div>`)
-    + button('next', last ? 'TERMINAR EL REPASO' : 'SIGUIENTE', 'primary') + button('home', 'Dejarlo para luego', 'quiet'), { next: () => unitQuestion(u), home });
+    + button('next', last ? 'TERMINAR EL REPASO' : 'SIGUIENTE', 'primary') + button('home', 'Dejarlo para luego', 'quiet'), { next: () => unitQuestion(u), home }); if (inkShown(work)) inkStill(work.Ink);
   view.querySelectorAll('[data-why]').forEach(b => b.addEventListener('click', guard(async () => {
     a[field] = a[field] === b.dataset.why && field === 'Cause' ? null : b.dataset.why; await save(); view.querySelectorAll('[data-why]').forEach(x => x.setAttribute('aria-pressed', x.dataset.why === a[field]));
   })));
@@ -885,6 +887,7 @@ async function cloudSync(manual) {
   try {
     const info = await cloudInfo(), sent = await cloudPush();
     try { await notesPush(); } catch (err) { console.warn('Notas: ' + (err.message || err)); }   // las notas no paran la sincronización
+    try { await boardsPush(); } catch (err) { console.warn('Pizarras: ' + (err.message || err)); }
     if (Number(info.size) < 100) sync.text = 'Conectado. Falta que la Torre del PC deje tu estado: ábrela o ciérrala una vez.';
     else {
       if (info.md5Checksum !== cloud.md5) { sync.ready = await (await drive('drive/v3/files/' + cloud.file + '?alt=media')).text(); cloud.md5 = info.md5Checksum; }
@@ -1073,6 +1076,7 @@ function practice(focus = '') {
   html += retentionHome(handlers2);
   html += sealHome(handlers2);
 
+  html += boardsHome(handlers2);
   if (!isRest(today())) html += '<h2>Estudio libre</h2>' + button('catalog', 'Elegir fórmula');
   const handlers = { catalog, ...handlers2 };
   if (drafted) handlers.continue = () => recall(drafted);

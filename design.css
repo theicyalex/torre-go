@@ -56,3 +56,7 @@ body.writing #main-nav{display:none}body.writing main{padding-bottom:48px}
 textarea,textarea::placeholder{font-family:TowerMono,monospace}
 /* torre-go-18 · En el iPad en horizontal, el menú de abajo (position:fixed) se quedaba a media pantalla al desplazarse (nota del 17/12). Ahora va en el flujo de la página y se pega al borde con sticky, que Safari no despega: el cuerpo es una columna de alto completo y el contenido se estira. */
 body{display:flex;flex-direction:column;min-height:100vh;min-height:100dvh}body>main{flex:1 0 auto;width:100%;box-sizing:border-box;padding-bottom:32px}body.dashboard main{padding-bottom:32px}#main-nav{position:sticky;bottom:0;flex:none}
+
+/* Pizarra de estudio (18/12/2026) */
+.board-title{flex:1;min-width:220px;font:inherit;font-size:16px;padding:8px 10px;background:#0a1422;color:var(--text);border:2px solid var(--line)}
+.sheet-tabs{margin:10px 0}
