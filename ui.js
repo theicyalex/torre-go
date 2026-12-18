@@ -152,8 +152,9 @@ function planTask(t, date = today()) {
     if (/problema/i.test(t.Title)) actions.push(['open', 'Abrir los problemas', () => topic ? problemTopic(topic) : practice('Problemas')]);
     else actions.push(['open', /runa/i.test(t.Title) ? 'Abrir las Runas' : /eco/i.test(t.Title) ? 'Abrir los repasos' : 'Abrir Práctica', () => practice(/runa/i.test(t.Title) ? 'Runas' : '')]);
   }
-  const topic = t.Topics.find(x => shelves().some(s => s.Topic === x));
-  if (topic) actions.push(['materials', 'Consultar los materiales del tema', () => shelf(topic)]);
+  // torre-go-18 · Una tarea con varios temas (p. ej. las hojas de Meteorología 1 y 2) da un botón de materiales por tema (nota del 17/12).
+  const shelfTopics = t.Topics.filter(x => shelves().some(s => s.Topic === x));
+  shelfTopics.forEach((x, i) => actions.push(['materials' + (i || ''), shelfTopics.length > 1 ? 'Consultar los materiales · ' + shortName(shelfName(x)) : 'Consultar los materiales del tema', () => shelf(x)]));
   if (t.Url && /^https:\/\/(?:www\.)?tecadoposiciones\.com(?:\/|$)/i.test(t.Url)) html += `<a class="action" target="_blank" rel="noopener" href="${esc(t.Url)}">Abrir en TECAD</a>`;
   for (const [id, label, fn] of actions) { html += button(id, label, id === 'open' ? 'primary' : ''); handlers[id] = fn; }
   if (!actions.length && t.Kind !== 'ORACLE' && item !== 'L:reto') html += '<p class="muted">Puedes realizar esta tarea con tus materiales o en la Torre del PC.</p>';

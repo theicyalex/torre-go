@@ -1050,7 +1050,8 @@ function practice(focus = '') {
   html += '<h2>Repasos de Runas</h2>';
   const drafted = due.find(r => state.drafts[r.key]);
   if (drafted) html += button('continue', 'CONTINUAR EL RECUERDO GUARDADO · ' + drafted.f.Formula.Name, 'primary');
-  if (!due.length) html += `<p class="muted">${isRest(today()) ? 'Hoy no hay repasos.' : 'No te queda ningún repaso para hoy.'}</p>`;
+  // torre-go-18 · Con hojas por tema pendientes, «ningún repaso» parecía decir que no quedaba nada de Runas (nota del 17/12).
+  if (!due.length) html += `<p class="muted">${isRest(today()) ? 'Hoy no hay repasos.' : dueSheets().length ? 'No te queda ningún repaso suelto. Tus hojas de Runas de hoy están aquí debajo.' : 'No te queda ningún repaso para hoy.'}</p>`;
   due.forEach((r, i) => { html += button('due-' + i, 'Recordar · ' + r.f.Formula.Name + ' · ' + r.mode); });
   const later = runes().filter(r => !due.some(d => d.key === r.key) && !pendingReview(r.key)).sort((a, b) => (a.next || '').localeCompare(b.next || ''));
   if (later.length) html += `<p class="muted small">Próximos: ${later.slice(0, 6).map(r => esc(r.f.Formula.Name) + ' (' + esc(r.mode) + ', ' + esc(longDay(r.next)) + ')').join(' · ')}</p>`;
