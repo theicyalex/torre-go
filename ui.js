@@ -193,23 +193,43 @@ function progressBar(parts, label) {
   const total = parts.reduce((a, x) => a + x[0], 0) || 1;
   return `<div class="pixel-progress progress-stack" role="img" aria-label="${esc(label)}">${parts.map(([n, color]) => n ? `<span style="width:${(100 * n / total).toFixed(2)}%;background:${color}"></span>` : '').join('')}</div>`;
 }
+// Progreso al día (idea del 20/12/2026): lo que ya está hecho en este iPad cuenta al momento, aunque la Torre aún no lo haya recogido.
+// Mismas cuentas que la Torre (Engine.WeekCompliance): minutos hechos entre los previstos, quitando el día más cargado de la semana.
+// Cada tarea cuenta en el día en que se planificó, no en el día en que se hace. El dominio y los sellos siguen siendo cosa de la Torre.
+function progressWeek() {
+  const g = state.snap.Progress, plan = uiPlan(), tasks = new Map();
+  if (plan) for (const d of plan.Days) for (const t of d.Tasks.concat(d.Extra, d.Moved.map(m => m.Task))) if (t.Kind !== 'RESERVE' && !tasks.has(t.Plan + '|' + t.Id)) tasks.set(t.Plan + '|' + t.Id, t);
+  const days = [];
+  for (let i = 0, date = mondayOf(today()); i < 7; i++, date = addDays(date, 1)) {
+    const known = g.Days.find(x => x.Date === date), mine = Array.from(tasks.values()).filter(t => t.Plan === date), sum = list => list.reduce((a, t) => a + t.Minutes, 0);
+    const planned = known ? known.Planned : sum(mine), done = known ? known.Done : sum(mine.filter(t => t.Done));
+    const change = sum(mine.filter(t => !t.Done && uiTaskDone(t))) - sum(mine.filter(t => t.Done && !uiTaskDone(t)));
+    days.push({ date, known, planned, done: Math.max(0, done + change), change });
+  }
+  const work = days.filter(d => d.planned), target = work.reduce((a, d) => a + d.planned, 0) - (work.length > 1 ? Math.max(...work.map(d => d.planned)) : 0);
+  return { days, percent: target > 0 ? Math.round(100 * Math.min(1, work.reduce((a, d) => a + d.done, 0) / target)) : -1, local: days.some(d => d.change) };
+}
+const WAITING = [['RETO', 'pregunta', 'preguntas'], ['LEG', 'pregunta de Legislación', 'preguntas de Legislación'], ['PROBLEM', 'problema', 'problemas'], ['SHEET', 'hoja de Runas', 'hojas de Runas'], ['REVIEW', 'Runa', 'Runas'], ['LONGRUNE', 'repaso largo de Runa', 'repasos largos de Runas'], ['UNIT', 'repaso de un sello', 'repasos de sellos'], ['REPASO', 'repaso antes del sello', 'repasos antes del sello'], ['SEAL', 'sello entregado', 'sellos entregados'], ['CLASS', 'clase vista', 'clases vistas']];
+const waitingText = list => WAITING.map(([type, one, many]) => [list.filter(e => e.Type === type).length, one, many]).filter(x => x[0]).map(x => plural(...x)).join(' · ');
 function progressScreen(subject) {
   const g = state.snap && state.snap.Progress;
   if (subject === undefined) subject = state.drafts['progress-subject'] || '';
   if (!g) { show('<h1>Progreso</h1><p class="muted">Este estado aún no trae el progreso. Abre la Torre con la versión 0.10.130 o posterior y vuelve a sincronizar.</p>', {}); uiNav('progress'); return; }
   // torre-go-20 · Se suma el tiempo de este iPad que la Torre aún no ha recogido. Un día que no venga en el estado sale solo si tiene tiempo.
-  const week = [], waiting = day => Math.round(pendingStudy(day) / 60); let extra = 0;
+  const plan = progressWeek(), week = [], waiting = day => Math.round(pendingStudy(day) / 60); let extra = 0;
   for (let i = 0, start = parseDay(mondayOf(today())); i < 7; i++) {
     const date = isoDay(new Date(start.getFullYear(), start.getMonth(), start.getDate() + i)); if (date > today()) break;
-    const d = g.Days.find(x => x.Date === date), more = waiting(date);
-    if (d || more) { extra += more; week.push({ ...(d || { Date: date, Minutes: 0, Planned: 0, Done: 0 }), Minutes: (d ? d.Minutes : 0) + more }); }
+    const d = g.Days.find(x => x.Date === date), more = waiting(date), p = plan.days[i];
+    if (d || more || p.planned) { extra += more; week.push({ ...(d || { Date: date, Minutes: 0 }), Planned: p.planned, Done: p.done, Minutes: (d ? d.Minutes : 0) + more }); }
   }
   const weekMinutes = week.reduce((a, d) => a + d.Minutes, 0);
-  let html = `<h1>Progreso</h1><p class="muted small">Calculado por la Torre el ${esc(new Date(state.snap.GeneratedAt).toLocaleString('es-ES', { dateStyle: 'long', timeStyle: 'short' }))}. El tiempo de este iPad se suma al momento; lo demás, cuando la Torre lo recoge.</p>`;
+  let html = `<h1>Progreso</h1><p class="muted small">Calculado por la Torre el ${esc(new Date(state.snap.GeneratedAt).toLocaleString('es-ES', { dateStyle: 'long', timeStyle: 'short' }))}. El tiempo y las tareas de este iPad cuentan al momento. El dominio, la Llama y los sellos se actualizan cuando la Torre recoge tus intentos.</p>`;
   html += '<section class="home-panel"><h2>Esta semana</h2>';
-  if (g.WeekPercent >= 0) html += `<p>Plan cumplido: <strong>${g.WeekPercent} %</strong></p>` + progressBar([[g.WeekPercent, 'var(--cyan)'], [100 - g.WeekPercent, 'transparent']], 'Plan cumplido esta semana: ' + g.WeekPercent + ' %');
+  if (plan.percent >= 0) html += `<p>Plan cumplido: <strong>${plan.percent} %</strong>${plan.local ? ' <span class="muted small">(con lo de este iPad)</span>' : ''}</p>` + progressBar([[plan.percent, 'var(--cyan)'], [100 - plan.percent, 'transparent']], 'Plan cumplido esta semana: ' + plan.percent + ' %');
   html += `<p>Tiempo de estudio: <strong>${hoursText(weekMinutes)}</strong>${extra ? ` <span class="muted small">(${hoursText(extra)} por recoger en la Torre)</span>` : ''}</p>`;
   html += '<ul class="progress-days">' + week.map(d => `<li><span>${esc(longDay(d.Date))}</span><span>${d.Minutes ? hoursText(d.Minutes) : '—'}${d.Planned ? ` · plan ${d.Done} de ${d.Planned} min` : ''}</span></li>`).join('') + '</ul></section>';
+  const open = answers().filter(e => e.Type !== 'PLAN'), text = waitingText(open);
+  if (text) html += `<section class="home-panel"><h2>Por recoger en la Torre</h2><p>${esc(text)}.</p><p class="muted small">Ya está guardado en el iPad. Entrará en el dominio de cada tema cuando la Torre sincronice.</p></section>`;
   if (g.FlameCounted) {
     html += `<section class="home-panel"><h2>La Llama del Éter</h2><p>Encendida <strong>${g.FlameLit} de ${g.FlameCounted}</strong> días de plan en los últimos 14 · objetivo: ${g.FlameGoal}. Los días libres no cuentan.</p>`
       + '<div class="flame-strip">' + g.Days.map(d => `<span class="flame-day flame-${(d.Level || 'none').toLowerCase()}${d.Lit ? ' lit' : ''}${d.Today ? ' today' : ''}" title="${esc(longDay(d.Date) + ' · ' + (PROGRESS_LEVEL[d.Level] || d.Level))}"></span>`).join('') + '</div>'
@@ -222,7 +242,8 @@ function progressScreen(subject) {
   if (!topics.length) html += '<p class="muted">Todavía no has trabajado ningún tema de esta asignatura.</p>';
   topics.forEach(t => {
     const n = t.Solid + t.Progress + t.Fragile;
-    html += `<section class="home-panel progress-topic"><h3>${esc(t.Name)}</h3><p class="muted small">${esc(t.Mastered ? 'Consolidado' : t.State === 'Sin empezar' && n ? 'Sin empezar en el plan' : t.State)}${t.Studied && !t.Mastered && t.State !== 'Estudiado' ? ' · estudiado' : ''}</p>`
+    const mine = waitingText(open.filter(e => e.Topic === t.Topic));
+    html += `<section class="home-panel progress-topic"><h3>${esc(t.Name)}</h3>${mine ? `<p class="small">Por recoger: ${esc(mine)}.</p>` : ''}<p class="muted small">${esc(t.Mastered ? 'Consolidado' : t.State === 'Sin empezar' && n ? 'Sin empezar en el plan' : t.State)}${t.Studied && !t.Mastered && t.State !== 'Estudiado' ? ' · estudiado' : ''}</p>`
       + (n ? progressBar([[t.Solid, 'var(--cyan)'], [t.Progress, 'var(--amethyst)'], [t.Fragile, 'var(--crimson)']], `${plural(t.Solid, 'sólido', 'sólidos')}, ${t.Progress} en progreso, ${plural(t.Fragile, 'frágil', 'frágiles')}`)
         + `<p class="small">${plural(n, 'elemento', 'elementos')}: ${(([a, b, c]) => `${a} % sólidos · ${b} % en progreso · ${c} % frágiles`)(percents([t.Solid, t.Progress, t.Fragile]))}</p>` : '<p class="muted small">Aún sin resultados de tests, Runas ni problemas.</p>') + '</section>';
   });

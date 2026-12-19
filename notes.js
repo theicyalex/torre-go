@@ -36,6 +36,27 @@ function noteMarkdown(day) {
   return md;
 }
 function notesPending() { return notes ? Object.entries(notes.days).filter(([day, d]) => d.Entries.length && (d.SentMd !== noteMarkdown(day) || d.Entries.some(e => e.Images.some(i => !i.FileId)))).map(([day]) => day) : []; }
+async function noteAdd(kind, text, blobs = []) {
+  await notesLoad();
+  const day = today(), d = notes.days[day] || (notes.days[day] = { Entries: [], FileId: null, SentMd: null }), id = uid().slice(0, 8);
+  d.Entries.push({ Id: id, At: new Date().toISOString(), Kind: kind, Text: text, Images: blobs.map((b, i) => ({ Id: id + '-' + (i + 1), Name: noteFileName(day) + '-' + id + '-' + (i + 1) + '.jpg', Blob: b, FileId: null })) });
+  await notesSave(); return day;
+}
+// ---------- Dudas desde la corrección (idea del 19/12/2026) ----------
+// Se escribe sin salir de la corrección y va a las notas de hoy, diciendo de qué ejercicio o pregunta es. El borrador se conserva si cambias de pantalla.
+const doubtBox = () => '<details class="doubt" id="doubt"><summary>Apuntar una duda</summary><textarea id="doubt-text" aria-label="Tu duda" placeholder="Qué no entiendes"></textarea>' + button('doubt-save', 'GUARDAR LA DUDA') + '</details><p class="muted small" id="doubt-line" role="status"></p>';
+function doubtWire(about) {
+  const box = view.querySelector('#doubt'); if (!box) return;
+  const text = view.querySelector('#doubt-text'), line = view.querySelector('#doubt-line'), old = state.drafts.doubt;
+  if (old && old.About === about && old.Text) { text.value = old.Text; box.open = true; }
+  text.addEventListener('input', () => { if (text.value.trim()) state.drafts.doubt = { About: about, Text: text.value }; else delete state.drafts.doubt; save(); });
+  view.querySelector('#doubt-save').addEventListener('click', guard(async () => {
+    if (!text.value.trim()) { line.textContent = 'Escribe antes la duda.'; return; }
+    await noteAdd('Duda', 'Sobre ' + about + '.\n\n' + text.value.trim());
+    text.value = ''; delete state.drafts.doubt; await save(); box.open = false; line.textContent = 'Duda guardada en las notas de hoy.';
+    if (cloudLive()) notesPush().catch(() => {});   // si falla, se sube al sincronizar
+  }));
+}
 // ---------- Subida a Drive ----------
 async function noteUpload(name, parent, blob, mime, fileId) {
   if (fileId) {
@@ -113,9 +134,8 @@ async function notesScreen(day = today()) {
   }));
   view.querySelector('#note-save').addEventListener('click', guard(async () => {
     if (!text.value.trim() && !picked.length) { problem.textContent = 'Escribe algo o añade una imagen.'; return; }
-    const day0 = today(), dd = notes.days[day0] || (notes.days[day0] = { Entries: [], FileId: null, SentMd: null }), id = uid().slice(0, 8);
-    dd.Entries.push({ Id: id, At: new Date().toISOString(), Kind: noteKind, Text: text.value, Images: picked.map((b, i) => ({ Id: id + '-' + (i + 1), Name: noteFileName(day0) + '-' + id + '-' + (i + 1) + '.jpg', Blob: b, FileId: null })) });
-    await notesSave(); draft.Text = ''; await save(); notesAfterChange(day0);
+    const day0 = await noteAdd(noteKind, text.value, picked);
+    draft.Text = ''; await save(); notesAfterChange(day0);
   }));
 }
 // Tras guardar o borrar: se ve enseguida y se sube en segundo plano si hay conexión.

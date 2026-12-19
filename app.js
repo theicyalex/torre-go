@@ -145,7 +145,7 @@ Variables y unidades: ${esc(d.Variables)}${d.Notes ? '\n' + esc(d.Notes) : ''}</
 // Lienzo oscuro, como el fondo de la app: tinta clara (--text) y cian de la Torre (--cyan). Un trazo cian lleva color = 1; la corrección de un problema, en carmesí, color = 2.
 const INK_COLORS = ['#e9eff5', '#73d9e4', '#f0627c'];
 const INK_GRID = 24; // lado de los cuadritos del fondo (las líneas están en styles.css)
-const INK_HOLD = 600; // milisegundos con el lápiz quieto para convertir el trazo en una recta
+const INK_HOLD = 600; // milisegundos con el lápiz quieto para convertir el trazo en una recta, un círculo o una elipse
 const INK_LAG = 6; // lo máximo que el trazo se queda por detrás del lápiz
 const INK_STEADY = .28; // estabilización: 1 = sin filtro; cuanto más bajo, más firme y con más retraso
 const INK_W = 720, INK_H = 420, INK_MORE = 240;
@@ -156,11 +156,15 @@ const inkTools = mode => `<div class="ink-tools" role="toolbar" aria-label="Herr
     ${mode === 'fix' ? '<button type="button" class="chip" id="ink-pen" aria-pressed="true"><i class="swatch fix"></i>Corregir</button>' : `<button type="button" class="chip" id="ink-pen" aria-pressed="true"><i class="swatch"></i>Lápiz</button>
     <button type="button" class="chip" id="ink-second" aria-pressed="false"><i class="swatch second"></i>Cian</button>`}
     <button type="button" class="chip" id="ink-eraser" aria-pressed="false">Goma</button>
+    <button type="button" class="chip" id="ink-lasso" aria-pressed="false">Lazo</button>
     <button type="button" class="chip" id="ink-undo">Deshacer</button>
     <button type="button" class="chip" id="ink-clear">${mode === 'rune' ? 'Borrar todo' : mode === 'fix' ? 'Borrar la corrección' : 'Borrar la hoja'}</button>
     ${mode === 'rune' ? '<button type="button" class="chip" id="ink-more">Más espacio</button>' : ''}
   </div>`;
 const inkPad = () => inkTools('rune') + inkCanvas;
+// Corrección de una Runa: lo que escribiste, con carmesí encima, igual que en los problemas (idea del 19/12/2026).
+const runeFix = ink => hasInk(ink) ? '<h2>Tu respuesta</h2><p class="muted">Corrige en carmesí sobre lo que has escrito.</p>' + inkTools('fix') + inkCanvas : '';
+const runeFixWire = draft => { if (hasInk(draft.Ink)) inkEdit(draft, () => {}, { fix: true }); };
 const inkCopy = () => '<canvas class="ink still" id="ink-copy" role="img" aria-label="Lo que has escrito con el lápiz"></canvas>';
 
 // Círculo relleno: Safari puede no pintar un trazo de longitud cero.
@@ -223,11 +227,19 @@ function inkEdit(draft, changed, opt = {}) {
   const ink = draft.Ink || (draft.Ink = { H: INK_H, S: [] });
   const past = [], units = ink.W || INK_W, store = opt.save || save, mine = s => !opt.fix || s.color === 2;
   let ctx, color = opt.fix ? 2 : 0, erasing = false, active = null, stroke = null, before = null, rubbed = null, raw = null, penAt = 0;
-  let holdAt = null, holdTimer, freehand = null, still = null;
-  const paint = () => { ctx = inkPaint(canvas, ink.S, ink.H, units) || ctx; };
+  let holdAt = null, holdTimer, freehand = null, still = null, shape = null;
+  // Lazo: loop, lo que se está rodeando; chosen, los trazos elegidos; drag, el movimiento en curso.
+  let lasso = false, loop = null, chosen = [], drag = null;
+  const dashed = (points, close) => { ctx.save(); ctx.strokeStyle = '#c9a0ff'; ctx.lineWidth = 1.6; ctx.setLineDash([7, 5]); ctx.beginPath(); points.forEach(([x, y], i) => i ? ctx.lineTo(x, y) : ctx.moveTo(x, y)); if (close) ctx.closePath(); ctx.stroke(); ctx.restore(); };
+  const frame = (dx = 0, dy = 0) => { const b = strokesBox(chosen), m = 10; dashed([[b.x0 - m + dx, b.y0 - m + dy], [b.x1 + m + dx, b.y0 - m + dy], [b.x1 + m + dx, b.y1 + m + dy], [b.x0 - m + dx, b.y1 + m + dy]], true); };
+  const paint = () => { ctx = inkPaint(canvas, ink.S, ink.H, units) || ctx; if (ctx && chosen.length) frame(); };
+  const copyOf = () => { const c = document.createElement('canvas'); c.width = canvas.width; c.height = canvas.height; c.getContext('2d').drawImage(canvas, 0, 0); return c; };
+  const stamp = (img, dx = 0, dy = 0, wipe) => { const k = canvas.width / units; ctx.save(); ctx.setTransform(1, 0, 0, 1, 0, 0); if (wipe) ctx.clearRect(0, 0, canvas.width, canvas.height); ctx.drawImage(img, dx * k, dy * k); ctx.restore(); };
+  const drop = () => { const had = chosen.length; chosen = []; loop = drag = null; if (had) paint(); };
   const sync = () => {
     tool('undo').disabled = !past.length && !ink.S.some(mine); tool('clear').disabled = !ink.S.some(mine);
-    tool('pen').setAttribute('aria-pressed', !erasing && color !== 1); if (tool('second')) tool('second').setAttribute('aria-pressed', !erasing && color === 1); tool('eraser').setAttribute('aria-pressed', erasing);
+    tool('pen').setAttribute('aria-pressed', !erasing && !lasso && color !== 1); if (tool('second')) tool('second').setAttribute('aria-pressed', !erasing && !lasso && color === 1); tool('eraser').setAttribute('aria-pressed', erasing);
+    tool('lasso').setAttribute('aria-pressed', lasso); tool('lasso').disabled = !lasso && !ink.S.some(mine); canvas.classList.toggle('lasso', lasso);
     changed();
   };
   const commit = () => { sync(); return store(); };
@@ -236,16 +248,27 @@ function inkEdit(draft, changed, opt = {}) {
     return [Math.round((ev.clientX - box.left) * k * 10) / 10, Math.round((ev.clientY - box.top) * k * 10) / 10];
   };
   // Recta entre el principio y el final: se hace al dejar el lápiz quieto sin levantarlo, y después el extremo lo sigue.
-  const lineTo = (x, y) => {
-    const p = freehand[2 + 3 * Math.floor(freehand.length / 6)];
-    stroke = [freehand[0], freehand[1], p, x, y, p]; raw.x = x; raw.y = y;
+  const pressOf = () => freehand[2 + 3 * Math.floor(freehand.length / 6)];
+  const replace = next => {
+    stroke = next;
     // La hoja se pinta una vez y después se copia: con una hoja llena, repintarla en cada movimiento iría a tirones.
-    if (!still) { paint(); still = document.createElement('canvas'); still.width = canvas.width; still.height = canvas.height; still.getContext('2d').drawImage(canvas, 0, 0); }
-    ctx.save(); ctx.setTransform(1, 0, 0, 1, 0, 0); ctx.clearRect(0, 0, canvas.width, canvas.height); ctx.drawImage(still, 0, 0); ctx.restore();
-    ctx.strokeStyle = INK_COLORS[color]; inkSegment(ctx, stroke, 0); inkSegment(ctx, stroke, 3); inkTail(ctx, stroke);
+    if (!still) { paint(); still = copyOf(); }
+    stamp(still, 0, 0, true);
+    ctx.strokeStyle = INK_COLORS[color]; for (let i = 0; i < stroke.length; i += 3) inkSegment(ctx, stroke, i); inkTail(ctx, stroke);
+  };
+  const lineTo = (x, y) => { const p = pressOf(); raw.x = x; raw.y = y; replace([freehand[0], freehand[1], p, x, y, p]); };
+  // Círculo o elipse: al dejar el lápiz quieto sobre una curva cerrada. Si después lo mueves sin levantarlo, crece o encoge desde su centro.
+  const roundTo = (x, y) => {
+    raw.x = x; raw.y = y; const k = Math.max(.3, Math.min(4, Math.hypot(x - shape.x, y - shape.y) / shape.reach));
+    replace(shapeStroke({ ...shape, a: shape.a * k, b: shape.b * k }, pressOf()));
   };
   const straighten = () => {
     if (!stroke || freehand || stroke.length < 6) return;
+    const round = shapeEllipse(stroke.concat([raw.x, raw.y, stroke[stroke.length - 1]]));
+    if (round) {
+      freehand = stroke.concat([raw.x, raw.y, stroke[stroke.length - 1]]);
+      shape = { ...round, reach: Math.max(8, Math.hypot(raw.x - round.x, raw.y - round.y)) }; return roundTo(raw.x, raw.y);
+    }
     let length = 0;
     for (let i = 3; i < stroke.length; i += 3) length = Math.max(length, Math.hypot(stroke[i] - stroke[0], stroke[i + 1] - stroke[1]));
     // Un punto, una coma o un trazo cerrado (un cero, una letra) no son una recta.
@@ -276,23 +299,54 @@ function inkEdit(draft, changed, opt = {}) {
     stroke.push(r(raw.sx, 10), r(raw.sy, 10), r(raw.sp, 100));
     inkSegment(ctx, stroke, n);
   };
+  // Lazo: rodear elige; arrastrar desde dentro de lo elegido lo mueve; rodear otra cosa o tocar fuera lo cambia.
+  const lassoDown = ev => {
+    const [x, y] = spot(ev), b = strokesBox(chosen);
+    if (chosen.length && x >= b.x0 - 14 && x <= b.x1 + 14 && y >= b.y0 - 14 && y <= b.y1 + 14) {
+      const lifted = chosen, rest = ink.S.filter(s => !lifted.includes(s));
+      ctx = inkPaint(canvas, lifted, ink.H, units); const lift = copyOf();
+      ctx = inkPaint(canvas, rest, ink.H, units); drag = { x, y, dx: 0, dy: 0, b, lift, rest: copyOf() };
+      stamp(lift); frame(); return;
+    }
+    drop(); still = null; loop = [[x, y]]; still = copyOf();
+  };
+  const lassoMove = ev => {
+    const [x, y] = spot(ev);
+    if (drag) {
+      // Nunca se sale de la hoja.
+      drag.dx = Math.max(-drag.b.x0, Math.min(units - drag.b.x1, x - drag.x)); drag.dy = Math.max(-drag.b.y0, Math.min(ink.H - drag.b.y1, y - drag.y));
+      stamp(drag.rest, 0, 0, true); stamp(drag.lift, drag.dx, drag.dy); frame(drag.dx, drag.dy); return;
+    }
+    if (!loop) return; const last = loop[loop.length - 1]; if (Math.hypot(x - last[0], y - last[1]) < 3) return;
+    loop.push([x, y]); stamp(still, 0, 0, true); dashed(loop);
+  };
+  const lassoUp = () => {
+    if (drag) {
+      const { dx, dy } = drag; drag = null;
+      if (Math.hypot(dx, dy) >= 1) { const moved = new Map(chosen.map(s => [s, strokeMoved(s, dx, dy)])); ink.S = ink.S.map(s => moved.get(s) || s); chosen = Array.from(moved.values()); }
+    } else if (loop) { if (loop.length > 3) chosen = ink.S.filter(s => mine(s) && lassoTakes(loop, s)); loop = null; }
+    still = null; paint();
+  };
   // Escriben el lápiz (y el ratón, en el PC). El dedo y la palma no pintan: el dedo desplaza la página.
   canvas.addEventListener('pointerdown', ev => {
     if (ev.pointerType === 'touch' || ev.button !== 0 || active !== null) return;
-    ev.preventDefault(); active = ev.pointerId; penAt = Date.now(); before = ink.S; rubbed = raw = holdAt = freehand = still = null; stroke = erasing ? null : []; ctx.strokeStyle = INK_COLORS[color];
+    ev.preventDefault(); active = ev.pointerId; penAt = Date.now(); before = ink.S; rubbed = raw = holdAt = freehand = still = shape = null; stroke = erasing || lasso ? null : []; ctx.strokeStyle = INK_COLORS[color];
     try { canvas.setPointerCapture(ev.pointerId); } catch { /* sin captura también se puede escribir */ }
+    if (lasso) return lassoDown(ev);
     put(ev);
   });
   canvas.addEventListener('pointermove', ev => {
     if (ev.pointerId !== active) return;
     penAt = Date.now();
-    if (freehand) return lineTo(...spot(ev));
+    if (lasso) return lassoMove(ev);
+    if (freehand) return shape ? roundTo(...spot(ev)) : lineTo(...spot(ev));
     const all = ev.getCoalescedEvents ? ev.getCoalescedEvents() : [];
     (all.length ? all : [ev]).forEach(put);
   });
   const end = guard(async ev => {
     if (ev.pointerId !== active) return;
     active = null; penAt = Date.now(); clearTimeout(holdTimer);
+    if (lasso) lassoUp();
     if (stroke && stroke.length) {
       if (!freehand && stroke.length > 3) stroke.push(raw.x, raw.y, stroke[stroke.length - 1]);
       const done = inkTap(stroke);
@@ -314,10 +368,11 @@ function inkEdit(draft, changed, opt = {}) {
   canvas.addEventListener('contextmenu', ev => ev.preventDefault());
 
   const click = (id, fn) => tool(id).addEventListener('click', guard(fn));
-  click('pen', () => { erasing = false; color = opt.fix ? 2 : 0; sync(); });
-  if (tool('second')) click('second', () => { erasing = false; color = 1; sync(); });
-  click('eraser', () => { erasing = true; sync(); });
-  const undo = () => { if (!past.length && !ink.S.some(mine)) return; ink.S = past.length ? past.pop() : ink.S.filter((s, i) => i !== ink.S.map(mine).lastIndexOf(true)); paint(); return commit(); };
+  click('pen', () => { erasing = lasso = false; drop(); color = opt.fix ? 2 : 0; sync(); });
+  if (tool('second')) click('second', () => { erasing = lasso = false; drop(); color = 1; sync(); });
+  click('eraser', () => { erasing = true; lasso = false; drop(); sync(); });
+  click('lasso', () => { lasso = true; erasing = false; sync(); });
+  const undo = () => { if (!past.length && !ink.S.some(mine)) return; ink.S = past.length ? past.pop() : ink.S.filter((s, i) => i !== ink.S.map(mine).lastIndexOf(true)); chosen = []; paint(); return commit(); };
   click('undo', undo);
   // Toque con dos dedos = deshacer, como en Procreate. Tiene que ser corto y sin mover los dedos: si no, es desplazar, ampliar o la palma.
   const fingers = new Map();
@@ -335,7 +390,7 @@ function inkEdit(draft, changed, opt = {}) {
     if (!fingers.size && tapOk && tapMax === 2 && active === null && Date.now() - tapAt < 350) return undo();
   }));
   canvas.addEventListener('touchcancel', ev => { tapOk = false; for (const t of ev.changedTouches) fingers.delete(t.identifier); });
-  click('clear', () => { past.push(ink.S); ink.S = ink.S.filter(s => !mine(s)); paint(); return commit(); });
+  click('clear', () => { chosen = []; past.push(ink.S); ink.S = ink.S.filter(s => !mine(s)); paint(); return commit(); });
   if (tool('more')) click('more', () => { ink.H += INK_MORE; paint(); return commit(); });
   inkWatch(canvas, paint); sync();
 }
@@ -486,11 +541,12 @@ function problemFix(p, work) {
     <div class="panel" id="statement" ${panel === 'statement' ? '' : 'hidden'}>${crops(p.Statement, 'Enunciado')}</div></div>`
     + (written ? '<p class="muted">Compara y corrige en carmesí sobre lo que has escrito.</p>' + sheetTabs(work) + inkCanvas : work.Declared ? '<p class="muted">No has escrito nada en el iPad. Compara con lo que hayas hecho en papel.</p>' : '')
     + (work.Declared ? '<h2>¿Cómo te ha salido?</h2>' + button('ok', 'Correcta', 'primary') + button('part', 'Parcial') + button('fail', 'Incorrecta') : button('seen', 'REGISTRAR · solución vista sin intentarlo', 'primary'))
-    + button('leave', 'Guardar y decidir después', 'quiet');
+    + doubtBox() + button('leave', 'Guardar y decidir después', 'quiet');
   const rate = rating => () => problemCause(p, work, rating);
   showWork(html, { ok: () => finishProblem(p, work, 'CORRECTA', null), part: rate('PARCIAL'), fail: rate('INCORRECTA'), seen: rate('VISTA'), leave: async () => { await saveWork(work); home(); } });
   wirePanels(work); wireSheets(work, () => problemFix(p, work));
   if (written) inkEdit({ Ink: work.Sheets[work.Cur] }, () => {}, { save: () => saveWork(work), fix: true });
+  doubtWire(p.TopicName + ' · ' + p.Label + ' (' + p.Id + ')');
 }
 function problemCause(p, work, rating) {
   const list = (state.snap && state.snap.Causes) || [], handlers = { none: () => finishProblem(p, work, rating, null), back: () => problemFix(p, work) };
@@ -567,8 +623,9 @@ function retoResult(r, event, next, work) {
   let html = `<h1>${ok ? 'Respuesta correcta' : 'Respuesta incorrecta'}</h1><div class="note ${ok ? 'good' : 'bad'}">${ok ? 'La correcta es ' + esc(r.Answer) + '.' : 'Has elegido ' + esc(event.Response) + ' La correcta es ' + esc(r.Answer)}</div>` + (r.Kind === 'TALLER' ? `<p class="muted">Venía de ${esc(shortTopic(r))} · ${esc(r.Title || '')}</p>` : '') + crops(r.Image, 'Pregunta')
     + inkShown(work) + (r.Solution.length ? '<h2>Solución</h2>' + crops(r.Solution, 'Solución') : '');
   if (!ok) html += '<h2>¿Por qué la has fallado?</h2><p class="muted">Es opcional. La causa ajusta su Eco.</p><div class="chips" id="causes">' + causes.map(c => `<button type="button" class="chip" aria-pressed="${event.Cause === c.Code}" data-cause="${esc(c.Code)}">${esc(c.Name)}</button>`).join('') + '</div>';
-  html += more ? button('next', 'SIGUIENTE', 'primary') + button('home', 'Volver a Hoy', 'quiet') : button('home', 'HECHO · volver a Hoy', 'primary');
+  html += doubtBox() + (more ? button('next', 'SIGUIENTE', 'primary') + button('home', 'Volver a Hoy', 'quiet') : button('home', 'HECHO · volver a Hoy', 'primary'));
   show(html, { next: () => reto(next), home }); if (inkShown(work)) inkStill(work.Ink);
+  doubtWire([shortTopic(r), r.Title, r.Label, r.Exam && r.Exam !== r.Label ? r.Exam : ''].filter(Boolean).join(' · ') + ' (' + r.Question + ')');
   openEvent = event; onLeave = () => { openEvent = null; };
   view.querySelectorAll('[data-cause]').forEach(b => b.addEventListener('click', guard(async () => {
     event.Cause = event.Cause === b.dataset.cause ? null : b.dataset.cause; await save();
@@ -641,7 +698,8 @@ function legResult(s, i, pick) {
   const ok = pick === i.Answer, text = c => c + ')' + (i.Extra ? ' ' + i.Choices['abcd'.indexOf(c)] : '');
   const line = ok ? 'La correcta es ' + text(i.Answer) : s.Before ? 'Has elegido ' + text(pick) : 'Has elegido ' + text(pick) + ' La correcta es ' + text(i.Answer);
   const where = ok ? 'Está en ' + i.Article + '.' : s.Before ? 'No te digo cuál es: búscalo al leer en ' + i.Article + '.' : 'Búscalo en el texto (' + i.Article + '), márcalo y entiende por qué has fallado.';
-  show(`<h1>${ok ? 'Respuesta correcta' : 'Respuesta incorrecta'}</h1><div class="note ${ok ? 'good' : 'bad'}">${esc(line)}</div><p>${esc(where)}</p>` + legBody(i) + button('next', s.Index < s.Ids.length ? 'SIGUIENTE' : 'VER EL RESULTADO', 'primary') + button('home', 'Dejarlo para luego', 'quiet'), { next: legQuestion, home });
+  show(`<h1>${ok ? 'Respuesta correcta' : 'Respuesta incorrecta'}</h1><div class="note ${ok ? 'good' : 'bad'}">${esc(line)}</div><p>${esc(where)}</p>` + legBody(i) + doubtBox() + button('next', s.Index < s.Ids.length ? 'SIGUIENTE' : 'VER EL RESULTADO', 'primary') + button('home', 'Dejarlo para luego', 'quiet'), { next: legQuestion, home });
+  doubtWire('Legislación · ' + i.Label + ' · ' + i.Article + ' (' + i.Id + ')');
 }
 async function legEnd() {
   const s = state.drafts.leg, wrong = s.Wrong.map(legItem).filter(Boolean), done = state.drafts['leg-done'];
@@ -663,7 +721,8 @@ function repaso(r, index = 0, right = 0) {
     check: () => {
       if (!pick) { view.querySelector('#problem').textContent = 'Elige una opción.'; return; }
       const ok = pick === q.Answer;
-      show(`<h1>${ok ? 'Respuesta correcta' : 'Respuesta incorrecta'}</h1><div class="note ${ok ? 'good' : 'bad'}">${ok ? 'La correcta es ' + esc(q.Answer) : 'Has elegido ' + esc(pick) + ' La correcta es ' + esc(q.Answer)}</div>` + (ok ? '' : `<p>Es del ${esc((q.Title || '').replace(/^A/, 'a'))}. Repásalo antes del sello.</p>` + crops(q.Solution, 'Solución')) + button('next', index + 1 < r.Items.length ? 'SIGUIENTE' : 'TERMINAR EL REPASO', 'primary'), { next: () => repaso(r, index + 1, right + (ok ? 1 : 0)) });
+      show(`<h1>${ok ? 'Respuesta correcta' : 'Respuesta incorrecta'}</h1><div class="note ${ok ? 'good' : 'bad'}">${ok ? 'La correcta es ' + esc(q.Answer) : 'Has elegido ' + esc(pick) + ' La correcta es ' + esc(q.Answer)}</div>` + (ok ? '' : `<p>Es del ${esc((q.Title || '').replace(/^A/, 'a'))}. Repásalo antes del sello.</p>` + crops(q.Solution, 'Solución')) + doubtBox() + button('next', index + 1 < r.Items.length ? 'SIGUIENTE' : 'TERMINAR EL REPASO', 'primary'), { next: () => repaso(r, index + 1, right + (ok ? 1 : 0)) });
+      doubtWire(shortTopic(r) + ' · repaso antes del sello, pregunta ' + (index + 1) + (q.Question ? ' (' + q.Question + ')' : ''));
     }, back: home });
   wireChoices(v => { pick = v; });
 }
@@ -710,7 +769,8 @@ function unitResult(u, q, a, ok, work) {
   const field = u.Phase === 'LARGO' ? 'Outcome' : 'Cause';
   show(`<h1>${ok ? 'Respuesta correcta' : 'Respuesta incorrecta'}</h1><div class="note ${ok ? 'good' : 'bad'}">${ok ? 'La correcta es ' + esc(q.Answer) : 'Has elegido ' + esc(a.Response) + ' La correcta es ' + esc(q.Answer)}</div>` + crops(q.Image, 'Pregunta') + inkShown(work) + (q.Solution.length ? '<h2>Solución</h2>' + crops(q.Solution, 'Solución') : '')
     + (ok ? '' : `<h2>¿Por qué la has fallado?</h2><p class="muted">${u.Phase === 'LARGO' ? 'Un descuido no reinicia nada. Un olvido abre el Eco de esta pregunta.' : 'Es opcional.'}</p><div class="chips">${options.map(([code, name]) => `<button type="button" class="chip" aria-pressed="${a[field] === code}" data-why="${esc(code)}">${esc(name)}</button>`).join('')}</div>`)
-    + button('next', last ? 'TERMINAR EL REPASO' : 'SIGUIENTE', 'primary') + button('home', 'Dejarlo para luego', 'quiet'), { next: () => unitQuestion(u), home }); if (inkShown(work)) inkStill(work.Ink);
+    + doubtBox() + button('next', last ? 'TERMINAR EL REPASO' : 'SIGUIENTE', 'primary') + button('home', 'Dejarlo para luego', 'quiet'), { next: () => unitQuestion(u), home }); if (inkShown(work)) inkStill(work.Ink);
+  doubtWire(unitTitle(u) + ' · ' + u.Label + ', pregunta ' + (u.Items.indexOf(q) + 1) + ' (' + q.Question + ')');
   view.querySelectorAll('[data-why]').forEach(b => b.addEventListener('click', guard(async () => {
     a[field] = a[field] === b.dataset.why && field === 'Cause' ? null : b.dataset.why; await save(); view.querySelectorAll('[data-why]').forEach(x => x.setAttribute('aria-pressed', x.dataset.why === a[field]));
   })));
@@ -736,10 +796,10 @@ function longRune() {
     if (rating !== 'COMPLETA' && !d.Errors.length) { view.querySelector('#problem').textContent = 'Marca al menos un tipo de error.'; return; }
     state.events.push({ Id: uid(), Type: 'LONGRUNE', At: new Date().toISOString(), Key: r.Key, Token: r.Token, Rating: rating, Errors: rating === 'COMPLETA' ? [] : d.Errors.slice() }); delete state.drafts[key]; await save(); longRune();
   };
-  show(head + (hasInk(d.Ink) ? '<h2>Tu respuesta</h2>' + inkCopy() + '<h2>Original</h2>' : '<p>Compara lo que has escrito en papel con la original:</p>') + reference(f)
+  show(head + (hasInk(d.Ink) ? '<h2>Original</h2>' + reference(f) + runeFix(d.Ink) : '<p>Compara lo que has escrito en papel con la original:</p>' + reference(f))
     + '<h2>¿Qué ha fallado?</h2><p class="muted">Solo si no la has recordado entera.</p><div class="chips">' + ERRORS.map(e => `<button type="button" class="chip" aria-pressed="${d.Errors.includes(e)}" data-error="${esc(e)}">${esc(e)}</button>`).join('') + '</div><p class="error-box" id="problem"></p>'
-    + button('full', 'La recordé completa', 'primary') + button('part', 'La recordé en parte') + button('fail', 'No la recordé o me equivoqué') + button('later', 'Dejarlo para luego', 'quiet'), { full: rate('COMPLETA'), part: rate('PARCIAL'), fail: rate('FALLO'), later });
-  if (hasInk(d.Ink)) inkStill(d.Ink);
+    + button('full', 'La recordé completa', 'primary') + button('part', 'La recordé en parte') + button('fail', 'No la recordé o me equivoqué') + doubtBox() + button('later', 'Dejarlo para luego', 'quiet'), { full: rate('COMPLETA'), part: rate('PARCIAL'), fail: rate('FALLO'), later });
+  runeFixWire(d); doubtWire('la Runa «' + f.Formula.Name + '» (' + f.Formula.Id + ')');
   view.querySelectorAll('[data-error]').forEach(b => b.addEventListener('click', guard(async () => { const e = b.dataset.error, on = !d.Errors.includes(e); d.Errors = on ? d.Errors.concat(e) : d.Errors.filter(x => x !== e); b.setAttribute('aria-pressed', on); await save(); })));
 }
 
@@ -1187,9 +1247,8 @@ function compare(r) {
   studying('RUNAS');
   const draft = draftOf(r);
   let html = recallHeader(r)
-    + (hasInk(draft.Ink) ? '<h2>Tu respuesta</h2>' + inkCopy() : '')
+    + '<h2>Referencia</h2>' + reference(r.f) + runeFix(draft.Ink)
     + (draft.OnPaper || draft.Response.trim() ? `<div class="note"><strong>Tu respuesta</strong> · ${draft.OnPaper ? 'Intento en papel. ' : ''}${esc(draft.Response)}</div>` : '')
-    + '<h2>Referencia</h2>' + reference(r.f)
     + (draft.Help ? '<div class="note bad">Has consultado la referencia: este intento cuenta con ayuda.</div>' : '')
     + '<h2>Autoevaluación</h2><p class="muted">Compara la expresión, las hipótesis y el razonamiento. Tu valoración se guarda tal cual: la Torre no comprueba equivalencias algebraicas ni lo que hiciste en papel. Si la recordaste en parte o fallaste, marca qué tipo de error fue.</p>'
     + '<div class="chips" id="errors">' + ERRORS.map(e => `<button type="button" class="chip" aria-pressed="${draft.Errors.includes(e)}" data-error="${esc(e)}">${esc(e)}</button>`).join('') + '</div>';
@@ -1197,7 +1256,7 @@ function compare(r) {
     + APPLICATION.map(([code, text]) => `<option value="${code}" ${draft.ApplicationRating === code ? 'selected' : ''}>${text}</option>`).join('') + '</select>';
   html += '<p class="error-box" id="problem"></p>'
     + button('full', 'La recordé completa', 'primary') + button('part', 'La recordé en parte') + button('fail', 'No la recordé o me equivoqué')
-    + button('later', 'Guardar la comparación para después', 'quiet');
+    + doubtBox() + button('later', 'Guardar la comparación para después', 'quiet');
   const finish = rating => async () => {
     const errors = draft.Errors;
     const ok = rating === 'COMPLETA' ? errors.every(e => APPLICATION_ERRORS.includes(e)) : errors.length > 0;
@@ -1211,7 +1270,7 @@ function compare(r) {
     delete state.drafts[r.key]; await save(); result(r, rating, draft.Help);
   };
   show(html, { full: finish('COMPLETA'), part: finish('PARCIAL'), fail: finish('FALLO'), later: async () => { await save(); home(); } });
-  if (hasInk(draft.Ink)) inkStill(draft.Ink);
+  runeFixWire(draft); doubtWire('la Runa «' + r.f.Formula.Name + '» (' + r.f.Formula.Id + ')');
   view.querySelectorAll('#errors .chip').forEach(chip => chip.addEventListener('click', async () => {
     const e = chip.dataset.error, on = !draft.Errors.includes(e);
     draft.Errors = on ? draft.Errors.concat(e) : draft.Errors.filter(x => x !== e);
@@ -1244,14 +1303,14 @@ function sheet(h) {
       + button('reveal', 'LA HE ESCRITO EN PAPEL · COMPARAR', 'primary');
     handlers.reveal = async () => { d.Revealed = true; await save(); sheet(h); };
   } else {
-    html += (hasInk(d.Ink) ? '<h2>Tu respuesta</h2>' + inkCopy() + '<h2>Original</h2>' : '<p>Compara lo que has escrito en papel con la original:</p>') + reference(f)
-      + button('full', 'La recordé completa', 'primary') + button('part', 'La recordé en parte') + button('fail', 'No la recordé o me equivoqué');
+    html += (hasInk(d.Ink) ? '<h2>Original</h2>' + reference(f) + runeFix(d.Ink) : '<p>Compara lo que has escrito en papel con la original:</p>' + reference(f))
+      + button('full', 'La recordé completa', 'primary') + button('part', 'La recordé en parte') + button('fail', 'No la recordé o me equivoqué') + doubtBox();
     const rate = rating => async () => { d.Ratings.push({ FormulaId: f.Formula.Id, Rating: rating }); d.Index++; d.Revealed = false; delete d.Ink; await save(); sheet(h); };
     handlers.full = rate('COMPLETA'); handlers.part = rate('PARCIAL'); handlers.fail = rate('FALLO');
   }
   html += button('later', 'Guardar y volver a Hoy', 'quiet');
   show(html, handlers);
-  if (d.Revealed) { if (hasInk(d.Ink)) inkStill(d.Ink); }
+  if (d.Revealed) { runeFixWire(d); doubtWire('la Runa «' + f.Formula.Name + '» (' + f.Formula.Id + ')'); }
   else inkEdit(d, () => { view.querySelector('#reveal').textContent = hasInk(d.Ink) ? 'COMPARAR CON LA ORIGINAL' : 'LA HE ESCRITO EN PAPEL · COMPARAR'; });
 }
 
