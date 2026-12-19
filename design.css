@@ -60,3 +60,6 @@ body{display:flex;flex-direction:column;min-height:100vh;min-height:100dvh}body>
 /* Pizarra de estudio (18/12/2026) */
 .board-title{flex:1;min-width:220px;font:inherit;font-size:16px;padding:8px 10px;background:#0a1422;color:var(--text);border:2px solid var(--line)}
 .sheet-tabs{margin:10px 0}
+
+/* torre-go-20 · El margen de seguridad de abajo lo pone el menú; si además lo ponía el cuerpo, quedaba una franja vacía bajo el menú (captura del 20/12). Donde no hay menú, lo pone el contenido. */
+body{padding-bottom:0}body.working main{padding-bottom:calc(32px + env(safe-area-inset-bottom))}body.writing main{padding-bottom:calc(48px + env(safe-area-inset-bottom))}

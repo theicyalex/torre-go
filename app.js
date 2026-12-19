@@ -922,10 +922,23 @@ function meterTouch() {
   const now = Date.now();
   if (meter.kind && meter.last) {
     const gap = now - meter.last;
-    if (gap > 0 && gap <= (clock.work ? GAP_CLOCK : GAP)) { const key = today() + '|' + meter.kind, all = state.drafts.study || (state.drafts.study = {}); all[key] = (all[key] || 0) + gap / 1000; }
+    if (gap > 0 && gap <= (clock.work ? GAP_CLOCK : GAP)) { const key = today() + '|' + meter.kind, all = state.drafts.study || (state.drafts.study = {}); all[key] = (all[key] || 0) + gap / 1000; spentAdd(key, gap / 1000); }
   }
   meter.last = now;
 }
+// torre-go-20 · Tiempo real de hoy por actividad. Se conserva aunque la Torre ya haya recogido el apunte, para enseñarlo en la tarea (nota del 19/12).
+function spentAdd(key, seconds) {
+  const all = state.drafts.spent || (state.drafts.spent = {});
+  Object.keys(all).forEach(k => { if (!k.startsWith(today() + '|')) delete all[k]; });
+  all[key] = (all[key] || 0) + seconds;
+}
+// Segundos de estudio de este iPad que la Torre aún no ha recogido, de un día y, si se pide, de una sola actividad.
+function pendingStudy(day, kind) {
+  const sent = state.events.filter(e => e.Type === 'TIME' && e.Day === day && (!kind || e.Kind === kind)).reduce((a, e) => a + e.Seconds, 0);
+  const open = Object.entries(state.drafts.study || {}).filter(([k]) => kind ? k === day + '|' + kind : k.startsWith(day + '|')).reduce((a, x) => a + x[1], 0);
+  return sent + open;
+}
+const spentToday = kind => Math.max((state.drafts.spent || {})[today() + '|' + kind] || 0, pendingStudy(today(), kind));
 function studying(kind) { if (meter.kind !== kind) { meterTouch(); meter.kind = kind; } }
 // Solo con una Torre que sepa recibirlo. Lo que aún no ha salido se junta en un solo apunte por día y actividad.
 async function meterFlush() {

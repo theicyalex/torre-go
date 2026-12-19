@@ -31,10 +31,12 @@ function uiJustDone(t) {
 }
 const uiPendingMark = t => !t.Done && uiJustDone(t) || state.events.some(e => e.Type === 'PLAN' && e.Day === t.Plan && e.Key === t.Id);
 const uiTaskIcon = t => t.Kind === 'ORACLE' ? 'play' : t.Kind === 'RUNES' ? 'rune' : t.Kind === 'REVIEW' ? 'seal' : (t.Item || '').startsWith('L:') ? 'folder' : 'notebook';
-const uiMeta = t => [t.Block, t.Minutes ? t.Minutes + ' min previstos' : '', t.Section === 'PENDIENTE' ? 'De un día anterior' : t.Section === 'ADELANTADO' ? 'Adelantada' : ''].filter(Boolean).map(esc).join(' · ');
-function uiTaskRow(t, id) {
+// torre-go-20 · Los repasos enseñan también el tiempo real de hoy: los minutos previstos son solo una estimación (nota del 19/12).
+const uiRealTime = (t, date) => { const m = t.Kind === 'REVIEW' && date === today() ? Math.round(spentToday('REPASO') / 60) : 0; return m ? hoursText(m) + ' reales hoy' : ''; };
+const uiMeta = (t, date = today()) => [t.Block, t.Minutes ? t.Minutes + ' min previstos' : '', uiRealTime(t, date), t.Section === 'PENDIENTE' ? 'De un día anterior' : t.Section === 'ADELANTADO' ? 'Adelantada' : ''].filter(Boolean).map(esc).join(' · ');
+function uiTaskRow(t, id, date = today()) {
   const done = uiTaskDone(t);
-  return `<button type="button" class="task-row ${done ? 'done' : ''}" id="${id}">${uiIcon(done ? 'check' : uiTaskIcon(t))}<span class="task-text"><strong>${esc(t.Title)}</strong><small>${uiMeta(t)}</small></span><span class="task-status">${uiPendingMark(t) ? (done ? 'HECHA · POR SINCRONIZAR' : 'POR SINCRONIZAR') : done ? 'HECHA' : 'PENDIENTE'}</span></button>`;
+  return `<button type="button" class="task-row ${done ? 'done' : ''}" id="${id}">${uiIcon(done ? 'check' : uiTaskIcon(t))}<span class="task-text"><strong>${esc(t.Title)}</strong><small>${uiMeta(t, date)}</small></span><span class="task-status">${uiPendingMark(t) ? (done ? 'HECHA · POR SINCRONIZAR' : 'POR SINCRONIZAR') : done ? 'HECHA' : 'PENDIENTE'}</span></button>`;
 }
 function uiNotices(handlers) {
   let html = state.notices.map(n => `<div class="note bad"><strong>Hay un registro que el PC no ha incorporado</strong><br>${esc(n.what)}: ${esc(n.reason)}</div>`).join('');
@@ -111,18 +113,20 @@ function planScreen(date = today()) {
     if (day.Note) html += `<p class="muted">${esc(day.Note)}</p>`;
     if (day.Minimum) html += `<div class="note">Mínimo del día: ${esc(day.Minimum)}</div>`;
     html += '<section class="home-panel task-list">';
-    uiDayTasks(day).forEach((t, i) => { const id = 'plan-task-' + i; html += uiTaskRow(t, id); handlers[id] = () => planTask(t, date); });
+    uiDayTasks(day).forEach((t, i) => { const id = 'plan-task-' + i; html += uiTaskRow(t, id, date); handlers[id] = () => planTask(t, date); });
     html += uiDayTasks(day).length ? '</section>' : '<p class="muted">No hay tareas previstas.</p></section>';
     if (day.Moved.length) html += '<details><summary>Pasan a otro día · ' + day.Moved.length + '</summary>' + day.Moved.map(m => `<p class="muted small">${esc(longDay(m.To))} · ${esc(m.Task.Title)}</p>`).join('') + '</details>';
-    if (day.Extra.length) { html += '<details><summary>Extra · fuera de la jornada · ' + day.Extra.length + '</summary>'; day.Extra.forEach((t, i) => { const id = 'extra-task-' + i; html += uiTaskRow(t, id); handlers[id] = () => planTask(t, date); }); html += '</details>'; }
+    if (day.Extra.length) { html += '<details><summary>Extra · fuera de la jornada · ' + day.Extra.length + '</summary>'; day.Extra.forEach((t, i) => { const id = 'extra-task-' + i; html += uiTaskRow(t, id, date); handlers[id] = () => planTask(t, date); }); html += '</details>'; }
   }
   show(html + button('back', 'Volver a Hoy', 'quiet'), handlers); uiNav('home');
   view.querySelector('#plan-date').addEventListener('change', e => planScreen(e.target.value));
 }
+// Tema con estudio propio en la Torre: el estado trae sus problemas o sus retos.
+const uiStudied = topic => problems().some(p => p.Topic === topic) || retos().some(r => r.Topic === topic);
 function planTask(t, date = today()) {
   const done = uiTaskDone(t), handlers = { back: () => date === today() ? home() : planScreen(date) };
-  let html = `<h1>${esc(t.Title)}</h1><p class="muted">${uiMeta(t)}</p>` + (t.Technique ? `<div class="note">${esc(t.Technique)}</div>` : '');
-  const actions = [];
+  let html = `<h1>${esc(t.Title)}</h1><p class="muted">${uiMeta(t, date)}</p>` + (t.Technique ? `<div class="note">${esc(t.Technique)}</div>` : '');
+  const actions = []; let used = '';
   if (t.Kind === 'ORACLE') {
     if (t.ClassToMs > t.ClassFromMs) html += `<p class="muted">Tramo previsto de la grabación: ${clockText(t.ClassFromMs)}–${clockText(t.ClassToMs)}.</p>`;
     const cs = lessons().filter(c => t.ClassIds.includes(c.Class));
@@ -132,6 +136,7 @@ function planTask(t, date = today()) {
   if (match) {
     const next = () => retos().filter(r => r.Topic === 'AEMET2026-' + match[1] && r.Apartado === match[2] && r.Kind === 'NUEVO' && retoReady(r));
     if (next().length) actions.push(['open', 'Abrir los retos del apartado', () => { const first = next()[0]; return first.Read ? reto(next) : retoIntro(first, next().length, next); }]);
+    else if (uiStudied('AEMET2026-' + match[1])) used = 'apartado';
   } else if (law || item === 'L:reto') {
     const unit = law ? Number(law[1]) : LEG_RETO, before = !!(law && law[2]), list = law ? legTest(unit, before) : legReto();
     if (list.length) actions.push(['open', 'Abrir el test de Legislación', () => legStart(unit, before, t.Title, list)]);
@@ -147,17 +152,20 @@ function planTask(t, date = today()) {
   else if (t.Kind === 'MISSION' || t.Kind === 'ENTRY' && /pregunta/i.test(t.Title)) {
     const next = () => retos().filter(r => t.Topics.includes(r.Topic) && r.Kind === 'NUEVO' && retoReady(r));
     if (next().length) actions.push(['open', 'Abrir los retos del tema', () => reto(next)]);
+    else if (t.Kind === 'MISSION' && t.Topics.some(uiStudied)) used = 'tema';
   } else if (t.Kind === 'ENTRY') {
     const topic = t.Topics.find(x => problems().some(p => p.Topic === x && problemReady(p)));
     if (/problema/i.test(t.Title)) actions.push(['open', 'Abrir los problemas', () => topic ? problemTopic(topic) : practice('Problemas')]);
     else actions.push(['open', /runa/i.test(t.Title) ? 'Abrir las Runas' : /eco/i.test(t.Title) ? 'Abrir los repasos' : 'Abrir Práctica', () => practice(/runa/i.test(t.Title) ? 'Runas' : '')]);
   }
+  // torre-go-20 · Sin preguntas nuevas, la tarea salía sin botón y sin explicación (nota del 20/12).
+  if (used) html += `<div class="note"><strong>Ya has respondido todas las preguntas de este ${used}.</strong><br>${done ? 'No te queda nada que hacer en esta tarea.' : 'No te queda nada que hacer aquí: puedes marcar la tarea como hecha.'}</div>`;
   // torre-go-18 · Una tarea con varios temas (p. ej. las hojas de Meteorología 1 y 2) da un botón de materiales por tema (nota del 17/12).
   const shelfTopics = t.Topics.filter(x => shelves().some(s => s.Topic === x));
   shelfTopics.forEach((x, i) => actions.push(['materials' + (i || ''), shelfTopics.length > 1 ? 'Consultar los materiales · ' + shortName(shelfName(x)) : 'Consultar los materiales del tema', () => shelf(x)]));
   if (t.Url && /^https:\/\/(?:www\.)?tecadoposiciones\.com(?:\/|$)/i.test(t.Url)) html += `<a class="action" target="_blank" rel="noopener" href="${esc(t.Url)}">Abrir en TECAD</a>`;
   for (const [id, label, fn] of actions) { html += button(id, label, id === 'open' ? 'primary' : ''); handlers[id] = fn; }
-  if (!actions.length && t.Kind !== 'ORACLE' && item !== 'L:reto') html += '<p class="muted">Puedes realizar esta tarea con tus materiales o en la Torre del PC.</p>';
+  if (!actions.length && !used && t.Kind !== 'ORACLE' && item !== 'L:reto') html += '<p class="muted">Puedes realizar esta tarea con tus materiales o en la Torre del PC.</p>';
   html += '<h2>Cumplimiento del plan</h2><p class="muted small">Esta marca registra que has hecho la tarea. No cambia el dominio del tema ni los sellos. La práctica se confirma con sus intentos al sincronizar.</p>'
     + button('mark-task', done ? 'Desmarcar tarea' : 'Ya he hecho esta tarea', done ? '' : 'primary');
   handlers['mark-task'] = async () => {
@@ -189,12 +197,18 @@ function progressScreen(subject) {
   const g = state.snap && state.snap.Progress;
   if (subject === undefined) subject = state.drafts['progress-subject'] || '';
   if (!g) { show('<h1>Progreso</h1><p class="muted">Este estado aún no trae el progreso. Abre la Torre con la versión 0.10.130 o posterior y vuelve a sincronizar.</p>', {}); uiNav('progress'); return; }
-  const week = g.Days.filter(d => d.Date >= mondayOf(today()) && d.Date <= today());
+  // torre-go-20 · Se suma el tiempo de este iPad que la Torre aún no ha recogido. Un día que no venga en el estado sale solo si tiene tiempo.
+  const week = [], waiting = day => Math.round(pendingStudy(day) / 60); let extra = 0;
+  for (let i = 0, start = parseDay(mondayOf(today())); i < 7; i++) {
+    const date = isoDay(new Date(start.getFullYear(), start.getMonth(), start.getDate() + i)); if (date > today()) break;
+    const d = g.Days.find(x => x.Date === date), more = waiting(date);
+    if (d || more) { extra += more; week.push({ ...(d || { Date: date, Minutes: 0, Planned: 0, Done: 0 }), Minutes: (d ? d.Minutes : 0) + more }); }
+  }
   const weekMinutes = week.reduce((a, d) => a + d.Minutes, 0);
-  let html = `<h1>Progreso</h1><p class="muted small">Calculado por la Torre el ${esc(new Date(state.snap.GeneratedAt).toLocaleString('es-ES', { dateStyle: 'long', timeStyle: 'short' }))}. Lo que hagas aquí aparece al sincronizar.</p>`;
+  let html = `<h1>Progreso</h1><p class="muted small">Calculado por la Torre el ${esc(new Date(state.snap.GeneratedAt).toLocaleString('es-ES', { dateStyle: 'long', timeStyle: 'short' }))}. El tiempo de este iPad se suma al momento; lo demás, cuando la Torre lo recoge.</p>`;
   html += '<section class="home-panel"><h2>Esta semana</h2>';
   if (g.WeekPercent >= 0) html += `<p>Plan cumplido: <strong>${g.WeekPercent} %</strong></p>` + progressBar([[g.WeekPercent, 'var(--cyan)'], [100 - g.WeekPercent, 'transparent']], 'Plan cumplido esta semana: ' + g.WeekPercent + ' %');
-  html += `<p>Tiempo de estudio: <strong>${hoursText(weekMinutes)}</strong></p>`;
+  html += `<p>Tiempo de estudio: <strong>${hoursText(weekMinutes)}</strong>${extra ? ` <span class="muted small">(${hoursText(extra)} por recoger en la Torre)</span>` : ''}</p>`;
   html += '<ul class="progress-days">' + week.map(d => `<li><span>${esc(longDay(d.Date))}</span><span>${d.Minutes ? hoursText(d.Minutes) : '—'}${d.Planned ? ` · plan ${d.Done} de ${d.Planned} min` : ''}</span></li>`).join('') + '</ul></section>';
   if (g.FlameCounted) {
     html += `<section class="home-panel"><h2>La Llama del Éter</h2><p>Encendida <strong>${g.FlameLit} de ${g.FlameCounted}</strong> días de plan en los últimos 14 · objetivo: ${g.FlameGoal}. Los días libres no cuentan.</p>`
