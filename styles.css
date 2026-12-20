@@ -109,7 +109,7 @@ canvas.ink {
   border-radius: 8px; cursor: crosshair;
   touch-action: pan-y pinch-zoom; -webkit-user-select: none; user-select: none; -webkit-touch-callout: none; -webkit-tap-highlight-color: transparent;
 }
-canvas.still { cursor: default; }
+.ink-more { display: block; width: 100%; min-height: 52px; margin: -6px 0 18px; }
 canvas.lasso { cursor: cell; }
 .doubt { margin: 16px 0 4px; } .doubt textarea { min-height: 96px; font-family: inherit; font-size: 18px; }
 details { margin: 0 0 12px; }

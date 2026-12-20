@@ -178,13 +178,14 @@ const inkTools = mode => `<div class="ink-tools" role="toolbar" aria-label="Herr
     <button type="button" class="chip" id="ink-lasso" aria-pressed="false">Lazo</button>
     <button type="button" class="chip" id="ink-undo">Deshacer</button>
     <button type="button" class="chip" id="ink-clear">${mode === 'rune' ? 'Borrar todo' : mode === 'fix' ? 'Borrar la corrección' : 'Borrar la hoja'}</button>
-    ${mode === 'rune' ? '<button type="button" class="chip" id="ink-more">Más espacio</button>' : ''}
   </div>`;
-const inkPad = () => inkTools('rune') + inkCanvas;
+// Debajo del lienzo, que es donde te quedas sin sitio (petición del usuario, 20/12/2026): en las Runas y en todas las correcciones.
+const inkMore = '<button type="button" class="chip ink-more" id="ink-more">+ Más espacio para escribir</button>';
+const inkPad = () => inkTools('rune') + inkCanvas + inkMore;
+const inkFix = () => '<p class="muted">Corrige en carmesí sobre lo que has escrito.</p>' + inkTools('fix') + inkCanvas + inkMore;
 // Corrección de una Runa: lo que escribiste, con carmesí encima, igual que en los problemas (idea del 19/12/2026).
-const runeFix = ink => hasInk(ink) ? '<h2>Tu respuesta</h2><p class="muted">Corrige en carmesí sobre lo que has escrito.</p>' + inkTools('fix') + inkCanvas : '';
+const runeFix = ink => hasInk(ink) ? '<h2>Tu respuesta</h2>' + inkFix() : '';
 const runeFixWire = draft => { if (hasInk(draft.Ink)) inkEdit(draft, () => {}, { fix: true }); };
-const inkCopy = () => '<canvas class="ink still" id="ink-copy" role="img" aria-label="Lo que has escrito con el lápiz"></canvas>';
 
 // Círculo relleno: Safari puede no pintar un trazo de longitud cero.
 function inkDot(ctx, s, radius) { ctx.fillStyle = ctx.strokeStyle; ctx.beginPath(); ctx.arc(s[0], s[1], radius, 0, 2 * Math.PI); ctx.fill(); }
@@ -222,12 +223,6 @@ function inkWatch(canvas, paint) {
   let width = 0;
   new ResizeObserver(() => { if (canvas.clientWidth && canvas.clientWidth !== width) { width = canvas.clientWidth; paint(); } }).observe(canvas);
   paint();
-}
-function inkStill(ink) {
-  const canvas = view.querySelector('#ink-copy'); if (!canvas) return;
-  let bottom = 0;
-  for (const s of ink.S) for (let i = 1; i < s.length; i += 3) bottom = Math.max(bottom, s[i]);
-  inkWatch(canvas, () => inkPaint(canvas, ink.S, Math.min(ink.H, Math.max(80, bottom + 24))));
 }
 // Distancia del punto p al segmento a-b, para que la goma quite el trazo aunque pase entre dos puntos.
 function inkDistance(px, py, ax, ay, bx, by) {
@@ -410,7 +405,13 @@ function inkEdit(draft, changed, opt = {}) {
   }));
   canvas.addEventListener('touchcancel', ev => { tapOk = false; for (const t of ev.changedTouches) fingers.delete(t.identifier); });
   click('clear', () => { chosen = []; past.push(ink.S); ink.S = ink.S.filter(s => !mine(s)); paint(); return commit(); });
-  if (tool('more')) click('more', () => { ink.H += INK_MORE; paint(); return commit(); });
+  // Una hoja de problema crece como mucho la mitad: en el cuaderno en PDF cada hoja va en una página y, más larga, saldría diminuta.
+  const more = tool('more'), top = ink.W ? SHEET_H * 1.5 : Infinity;
+  if (more) {
+    let palmTouch = false; more.hidden = ink.H >= top;
+    more.addEventListener('pointerdown', ev => { palmTouch = ev.pointerType === 'touch' && Date.now() - palm.pen < PALM_WAIT; });
+    click('more', () => { if (palmTouch) return; ink.H = Math.min(top, ink.H + (ink.W ? SHEET_H / 4 : INK_MORE)); more.hidden = ink.H >= top; paint(); return commit(); });
+  }
   inkWatch(canvas, paint); sync();
 }
 
@@ -562,7 +563,7 @@ function problemFix(p, work) {
     ${written ? inkTools('fix') : ''}
     <div class="panel" id="solution" ${panel === 'solution' ? '' : 'hidden'}>${crops(p.Solution, 'Solución')}${p.Errata ? `<div class="note bad"><strong>Errata en la solución de TECAD</strong> · ${esc(p.Errata)}</div>` : ''}</div>
     <div class="panel" id="statement" ${panel === 'statement' ? '' : 'hidden'}>${crops(p.Statement, 'Enunciado')}</div></div>`
-    + (written ? '<p class="muted">Compara y corrige en carmesí sobre lo que has escrito.</p>' + sheetTabs(work) + inkCanvas : work.Declared ? '<p class="muted">No has escrito nada en el iPad. Compara con lo que hayas hecho en papel.</p>' : '')
+    + (written ? '<p class="muted">Compara y corrige en carmesí sobre lo que has escrito. Si te falta sitio, alarga la hoja o añade otra.</p>' + sheetTabs(work, true) + inkCanvas + inkMore : work.Declared ? '<p class="muted">No has escrito nada en el iPad. Compara con lo que hayas hecho en papel.</p>' : '')
     + (work.Declared ? '<h2>¿Cómo te ha salido?</h2>' + button('ok', 'Correcta', 'primary') + button('part', 'Parcial') + button('fail', 'Incorrecta') : button('seen', 'REGISTRAR · solución vista sin intentarlo', 'primary'))
     + doubtBox() + button('leave', 'Guardar y decidir después', 'quiet');
   const rate = rating => () => problemCause(p, work, rating);
@@ -650,15 +651,17 @@ function reto(next) {
   }));
   inkEdit(work, () => {}, { save: async () => {} });
 }
-// Lo que escribiste con el lápiz antes de comprobar, encima de la solución para compararlo.
-const inkShown = work => work && hasInk(work.Ink) ? '<h2>Lo que escribiste</h2>' + inkCopy() : '';
+// Lo que escribiste con el lápiz antes de comprobar, encima de la solución. Se puede corregir en carmesí; no se guarda.
+const inkShown = work => work && hasInk(work.Ink) ? '<h2>Lo que escribiste</h2>' + inkFix() : '';
+// El aviso de «has tocado con la mano» solo hace falta si corriges algo aquí, no por lo escrito antes de comprobar.
+const inkShownWire = work => { if (!inkShown(work)) return; inkEdit(work, () => {}, { save: async () => {}, fix: true }); palm.wrote = false; };
 function retoResult(r, event, next, work) {
   const ok = event.Response === r.Answer, causes = (state.snap && state.snap.Causes) || [], more = next().length;
   let html = `<h1>${ok ? 'Respuesta correcta' : 'Respuesta incorrecta'}</h1><div class="note ${ok ? 'good' : 'bad'}">${ok ? 'La correcta es ' + esc(r.Answer) + '.' : 'Has elegido ' + esc(event.Response) + ' La correcta es ' + esc(r.Answer)}</div>` + (r.Kind === 'TALLER' ? `<p class="muted">Venía de ${esc(shortTopic(r))} · ${esc(r.Title || '')}</p>` : '') + crops(r.Image, 'Pregunta')
     + inkShown(work) + (r.Solution.length ? '<h2>Solución</h2>' + crops(r.Solution, 'Solución') : '');
   if (!ok) html += '<h2>¿Por qué la has fallado?</h2><p class="muted">Es opcional. La causa ajusta su Eco.</p><div class="chips" id="causes">' + causes.map(c => `<button type="button" class="chip" aria-pressed="${event.Cause === c.Code}" data-cause="${esc(c.Code)}">${esc(c.Name)}</button>`).join('') + '</div>';
   html += doubtBox() + (more ? button('next', 'SIGUIENTE', 'primary') + button('home', 'Volver a Hoy', 'quiet') : button('home', 'HECHO · volver a Hoy', 'primary'));
-  show(html, { next: () => reto(next), home }); if (inkShown(work)) inkStill(work.Ink);
+  show(html, { next: () => reto(next), home }); inkShownWire(work);
   doubtWire([shortTopic(r), r.Title, r.Label, r.Exam && r.Exam !== r.Label ? r.Exam : ''].filter(Boolean).join(' · ') + ' (' + r.Question + ')');
   openEvent = event; onLeave = () => { openEvent = null; };
   view.querySelectorAll('[data-cause]').forEach(b => b.addEventListener('click', guard(async () => {
@@ -803,7 +806,7 @@ function unitResult(u, q, a, ok, work) {
   const field = u.Phase === 'LARGO' ? 'Outcome' : 'Cause';
   show(`<h1>${ok ? 'Respuesta correcta' : 'Respuesta incorrecta'}</h1><div class="note ${ok ? 'good' : 'bad'}">${ok ? 'La correcta es ' + esc(q.Answer) : 'Has elegido ' + esc(a.Response) + ' La correcta es ' + esc(q.Answer)}</div>` + crops(q.Image, 'Pregunta') + inkShown(work) + (q.Solution.length ? '<h2>Solución</h2>' + crops(q.Solution, 'Solución') : '')
     + (ok ? '' : `<h2>¿Por qué la has fallado?</h2><p class="muted">${u.Phase === 'LARGO' ? 'Un descuido no reinicia nada. Un olvido abre el Eco de esta pregunta.' : 'Es opcional.'}</p><div class="chips">${options.map(([code, name]) => `<button type="button" class="chip" aria-pressed="${a[field] === code}" data-why="${esc(code)}">${esc(name)}</button>`).join('')}</div>`)
-    + doubtBox() + button('next', last ? 'TERMINAR EL REPASO' : 'SIGUIENTE', 'primary') + button('home', 'Dejarlo para luego', 'quiet'), { next: () => unitQuestion(u), home }); if (inkShown(work)) inkStill(work.Ink);
+    + doubtBox() + button('next', last ? 'TERMINAR EL REPASO' : 'SIGUIENTE', 'primary') + button('home', 'Dejarlo para luego', 'quiet'), { next: () => unitQuestion(u), home }); inkShownWire(work);
   doubtWire(unitTitle(u) + ' · ' + u.Label + ', pregunta ' + (u.Items.indexOf(q) + 1) + ' (' + q.Question + ')');
   view.querySelectorAll('[data-why]').forEach(b => b.addEventListener('click', guard(async () => {
     a[field] = a[field] === b.dataset.why && field === 'Cause' ? null : b.dataset.why; await save(); view.querySelectorAll('[data-why]').forEach(x => x.setAttribute('aria-pressed', x.dataset.why === a[field]));
