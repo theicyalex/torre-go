@@ -429,15 +429,68 @@ const clockText = ms => { const s = Math.floor(ms / 1000), h = Math.floor(s / 36
 function badge(p) {
   if (p.Kind === 'ECO') return `<span class="badge echo">ECO · repaso ${Math.min(3, p.Step + 1)}/3</span>`;
   if (p.Kind === 'ADICIONAL') return '<span class="badge extra">ADICIONAL</span>';
+  if (p.Kind === 'LIBRE') return '<span class="badge extra">PRÁCTICA LIBRE</span>';
   return p.Kind === 'REPETIR' ? '<span class="badge repeat">POR REPETIR</span>' : '<span class="badge new">PRIMERA VEZ</span>';
+}
+// ---------- Todos los problemas (Torre 0.10.140, petición del usuario del 20/12/2026) ----------
+// La lista viene en el estado; las imágenes, en problemas.json, que se descarga una vez y solo se repite si cambia (clave bank:<tema>).
+const bankItems = () => (state.snap && state.snap.AllProblems) || [];
+// Último resultado, contando lo que la Torre aún no ha recogido.
+const bankLast = x => { const e = state.events.filter(e => e.Type === 'PROBLEM' && e.Problem === x.Id).slice(-1)[0]; return e ? e.Rating : x.Last; };
+const BANK_STATES = [['', 'Todos'], ['new', 'Sin hacer'], ['again', 'Por repetir'], ['good', 'Bien']];
+const bankState = x => { const r = bankLast(x); return !r ? 'new' : r === 'CORRECTA' || r === 'INTENTADO' ? 'good' : 'again'; };
+const problemKnown = id => problems().find(p => p.Id === id) || bankItems().find(p => p.Id === id);
+// El problema con sus imágenes. Si es de los que tocan hoy, conserva su tipo; si no, es práctica libre: cuenta en la Sala, pero no adelanta un Eco.
+async function problemFull(id) {
+  const p = problems().find(x => x.Id === id); if (p) return problemReady(p) ? p : { ...p, Kind: 'LIBRE', Step: 0 };
+  const x = bankItems().find(b => b.Id === id); if (!x) return null;
+  const crop = ((await db.get('bank:' + x.Topic)) || {})[id];
+  return crop ? { ...x, Kind: 'LIBRE', Step: 0, Statement: crop.S, Solution: crop.A } : null;
+}
+async function problemById(id) {
+  const p = await problemFull(id);
+  if (!p) throw new Error('Las imágenes de este problema aún no han llegado a este iPad. La Torre del PC las deja en la siguiente sincronización; después, sincroniza aquí.');
+  return problem(p);
+}
+function bankAll(topic, filter = state.drafts['bank-filter'] || '') {
+  const list = bankItems().filter(x => x.Topic === topic); if (!list.length) return practice('Problemas');
+  const count = key => key ? list.filter(x => bankState(x) === key).length : list.length, handlers = { back: () => practice('Problemas') };
+  let html = `<h1>${esc(list[0].TopicName)}</h1><p class="muted">Todos los problemas del tema. Los básicos son los que cuentan para llegar al sello; el resto es práctica extra. Los reservados para el reto del sello no salen hasta que lo apruebes.</p>`
+    + `<div class="chips" role="toolbar" aria-label="Filtrar los problemas">${BANK_STATES.map(([key, name]) => `<button type="button" class="chip" data-bank="${key}" aria-pressed="${key === filter}">${name} · ${count(key)}</button>`).join('')}</div>`;
+  const shown = list.filter(x => !filter || bankState(x) === filter), mark = { new: '<span class="badge new">SIN HACER</span>', again: '<span class="badge repeat">POR REPETIR</span>', good: '<span class="badge echo">BIEN</span>' };
+  if (!shown.length) html += '<p class="muted">Ninguno con este filtro.</p>';
+  for (const [title, mine] of [['Básicos', x => x.Basic], ['De la hoja de problemas', x => !x.Basic && x.Origin === 'HOJA'], ['De los apuntes', x => !x.Basic && x.Origin !== 'HOJA']]) {
+    const part = shown.filter(mine); if (!part.length) continue;
+    html += `<h2>${title} · ${part.length}</h2>`;
+    part.forEach(x => { const id = 'all-' + list.indexOf(x); html += `<button type="button" class="action" id="${id}">${mark[bankState(x)]}${problemOpen(x.Id) ? '<strong>A medias · </strong>' : ''}${esc(x.Label)}${x.Exam ? ' · ' + esc(x.Exam) : ''}${x.HasSolution ? '' : ' · sin solución'}</button>`; handlers[id] = () => problemById(x.Id); });
+  }
+  show(html + button('back', 'Volver a Práctica', 'quiet'), handlers);
+  view.querySelectorAll('[data-bank]').forEach(b => b.addEventListener('click', guard(async () => { state.drafts['bank-filter'] = b.dataset.bank; await save(); bankAll(topic, b.dataset.bank); })));
+}
+function bankHome(handlers) {
+  const topics = [...new Set(bankItems().map(x => x.Topic))]; if (!topics.length) return '';
+  let html = '<details><summary>Todos los problemas, por tema</summary>';
+  topics.forEach((t, i) => { const mine = bankItems().filter(x => x.Topic === t), done = mine.filter(x => bankState(x) !== 'new').length; html += button('bank-' + i, mine[0].TopicName + ' · ' + done + ' intentados de ' + mine.length); handlers['bank-' + i] = () => bankAll(t); });
+  return html + '</details>';
+}
+// Descarga de problemas.json. El archivo lo crea la app, porque en Drive solo ve los suyos, y la Torre lo rellena.
+async function bankPull() {
+  if (!cloud.bank) { const file = (await driveFind(`name = 'problemas.json' and '${cloud.folder}' in parents`)) || (await driveCreate('problemas.json', cloud.folder, '{}')); cloud.bank = file.id; cloud.bankMd5 = null; keepCloud(); }
+  let info; try { info = await (await drive('drive/v3/files/' + cloud.bank + '?fields=md5Checksum,size,trashed')).json(); } catch (err) { if (err.status !== 404) throw err; }
+  if (!info || info.trashed) { cloud.bank = null; keepCloud(); return; }
+  if (Number(info.size) < 100 || info.md5Checksum === cloud.bankMd5) return;
+  sync.text = 'Descargando los problemas…'; cloudPaint();
+  const data = await (await drive('drive/v3/files/' + cloud.bank + '?alt=media')).json(); if (!data.Topics || data.Hash !== data.End) return;
+  for (const t of Object.keys(data.Topics)) await db.set('bank:' + t, data.Topics[t]);
+  cloud.bankMd5 = info.md5Checksum; keepCloud();
 }
 const shortTopic = p => p.TopicName.split(' · ')[0];   // «Física 3»
 const problemButton = (id, p, topic) => `<button type="button" class="action" id="${id}">${badge(p)}${problemOpen(p.Id) ? '<strong>A medias · </strong>' : ''}${esc((topic ? shortTopic(p) + ' · ' : '') + p.Label)}</button>`;
 
 function problemsHome(handlers) {
   const list = problems().filter(problemReady); let html = '<h2>Problemas</h2>';
-  const open = list.filter(p => problemOpen(p.Id)), echoes = list.filter(p => p.Kind === 'ECO' && !problemOpen(p.Id));
-  open.concat(echoes).forEach((p, i) => { html += problemButton('now-' + i, p, true); handlers['now-' + i] = () => problem(p); });
+  const open = list.filter(p => problemOpen(p.Id)).concat(bankItems().filter(x => problemOpen(x.Id) && !list.some(p => p.Id === x.Id)).map(x => ({ ...x, Kind: 'LIBRE', Step: 0 }))), echoes = list.filter(p => p.Kind === 'ECO' && !problemOpen(p.Id));
+  open.concat(echoes).forEach((p, i) => { html += problemButton('now-' + i, p, true); handlers['now-' + i] = () => p.Statement ? problem(p) : problemById(p.Id); });
   const extras = list.filter(p => p.Kind === 'ADICIONAL' && !problemOpen(p.Id)), basic = p => p.Kind === 'NUEVO' || p.Kind === 'REPETIR';
   const topics = [...new Set(list.filter(basic).map(p => p.Topic))];
   topics.forEach((t, i) => {
@@ -446,9 +499,10 @@ function problemsHome(handlers) {
     handlers['topic-' + i] = () => problemTopic(t);
   });
   if (extras.length) { html += button('extra', 'Problemas adicionales mezclados · ' + extras.length); handlers.extra = () => problem(extras[0]); }
-  if (!list.length) html += '<p class="muted">No te queda ningún problema por hacer.</p>';
+  if (!list.length && !open.length) html += '<p class="muted">No te queda ningún problema básico por hacer.</p>';
+  html += bankHome(handlers);
   // Los que aún no se han enviado se pueden volver a abrir. En cuanto salen hacia la Torre, ya no.
-  const unsent = state.events.filter(e => e.Type === 'PROBLEM' && !e.Exported).map(e => ({ e, p: problems().find(p => p.Id === e.Problem) })).filter(x => x.p);
+  const unsent = state.events.filter(e => e.Type === 'PROBLEM' && !e.Exported).map(e => ({ e, p: problemKnown(e.Problem) })).filter(x => x.p);
   if (unsent.length) html += '<details><summary class="muted small">Terminados sin enviar · volver a la corrección</summary>' + unsent.map((x, i) => button('reopen-' + i, shortTopic(x.p) + ' · ' + x.p.Label, 'quiet')).join('') + '</details>';
   unsent.forEach((x, i) => { handlers['reopen-' + i] = () => problemReopen(x.e.Id); });
   const later = problems().filter(p => p.Kind === 'ECO' && !problemSent(p.Id) && !problemReady(p)).sort((a, b) => a.NextDate.localeCompare(b.NextDate));
@@ -466,6 +520,8 @@ function problemTopic(topic) {
     // Como en el estudio del tema: primero los retos del apartado y después sus problemas.
     if (wait.length) { html += `<details><summary class="muted">Más adelante · ${wait.length} que van después de los retos de su apartado</summary>`; wait.forEach(add); html += '</details>'; }
   }
+  const all = bankItems().filter(x => x.Topic === topic).length;
+  if (all) { html += button('all', 'Todos los problemas del tema · ' + all); handlers.all = () => bankAll(topic); }
   show(html + button('back', 'Volver a Hoy', 'quiet'), handlers);
 }
 
@@ -503,7 +559,7 @@ function problemIntro(p, work) {
   show(html, {
     start: async () => { work.StartedAt = new Date().toISOString(); state.drafts['problem:' + p.Id] = true; await Promise.all([saveWork(work), save()]); problemSolve(p, work, true); },
     peek: async () => { work.Revealed = true; state.drafts['problem:' + p.Id] = true; await Promise.all([saveWork(work), save()]); problemFix(p, work); },
-    back: () => p.Kind === 'ADICIONAL' ? home() : problemTopic(p.Topic)
+    back: () => p.Kind === 'ADICIONAL' ? home() : p.Kind === 'LIBRE' ? bankAll(p.Topic) : problemTopic(p.Topic)
   });
 }
 const sheetTabs = (work, add) => `<div class="ink-tools sheets">${work.Sheets.map((s, i) => `<button type="button" class="chip" data-sheet="${i}" aria-pressed="${i === work.Cur}">Hoja ${i + 1}</button>`).join('')}${add && work.Sheets.length < MAX_SHEETS ? '<button type="button" class="chip" id="sheet-add">Añadir hoja</button>' : ''}</div>`;
@@ -581,7 +637,7 @@ function problemCause(p, work, rating) {
 const plainSheet = s => ({ W: s.W, H: s.H, S: s.S.map(t => ({ C: t.color || 0, P: Array.from(t) })) });
 // Deshace un problema registrado que aún no ha salido del iPad: vuelve a estar a medias, con lo escrito, para seguir con la corrección.
 async function problemReopen(id) {
-  const e = state.events.find(x => x.Id === id), p = e && problems().find(x => x.Id === e.Problem);
+  const e = state.events.find(x => x.Id === id), p = e && (problems().find(x => x.Id === e.Problem) || await problemFull(e.Problem));
   if (!p || e.Exported || sync.running) throw new Error('Este problema ya se está enviando a la Torre y no se puede volver a abrir aquí.');
   const sheets = ((await db.get('e:' + id)) || []).map(s => ({ W: s.W, H: s.H, S: s.S.map(t => t.C ? Object.assign(t.P.slice(), { color: t.C }) : t.P.slice()) }));
   const work = { Id: p.Id, Ms: e.Seconds * 1000, StartedAt: e.StartedAt, Sheets: sheets.length ? sheets : [newSheet()], Cur: 0, Revealed: e.Rating !== 'INTENTADO', Declared: e.Rating !== 'VISTA' && e.Rating !== 'INTENTADO', Kind: e.Kind, Step: e.Step, Panel: e.Rating === 'INTENTADO' ? 'statement' : 'solution' };
@@ -596,12 +652,12 @@ async function finishProblem(p, work, rating, cause) {
   state.events.push({ Id: id, Type: 'PROBLEM', At: new Date().toISOString(), StartedAt: work.StartedAt, Problem: p.Id, Topic: p.Topic, Rating: rating, Cause: cause, Kind: work.Kind, Step: work.Step, Seconds: seconds });
   delete state.drafts['problem:' + p.Id]; await save(); await db.del('p:' + p.Id);
   const name = { CORRECTA: 'Correcta', PARCIAL: 'Parcial', INCORRECTA: 'Incorrecta', VISTA: 'Solución vista', INTENTADO: 'Intentado' }[rating];
-  const extra = work.Kind === 'ADICIONAL' && problems().find(x => x.Kind === 'ADICIONAL' && problemReady(x));
-  const more = work.Kind === 'ADICIONAL' ? !!extra : problems().some(x => x.Topic === p.Topic && x.Kind !== 'ADICIONAL' && problemReady(x));
+  const free = work.Kind === 'LIBRE', extra = work.Kind === 'ADICIONAL' && problems().find(x => x.Kind === 'ADICIONAL' && problemReady(x));
+  const more = free ? true : work.Kind === 'ADICIONAL' ? !!extra : problems().some(x => x.Topic === p.Topic && x.Kind !== 'ADICIONAL' && problemReady(x));
   show(`<h1>Problema registrado</h1><div class="note ${rating === 'CORRECTA' || rating === 'INTENTADO' ? 'good' : 'bad'}">${esc(p.Label)} · ${name}${seconds ? ' · ' + clockText(seconds * 1000) : ''}</div>
     <p class="muted">Cuando pases tus intentos al PC, la Torre lo apuntará en la Sala de problemas y lo añadirá a tu cuaderno en PDF.</p>`
-    + (more ? button('next', extra ? 'Otro problema adicional' : 'Otro problema de ' + shortTopic(p), 'primary') : '') + button('home', 'Volver a Hoy', more ? '' : 'primary')
-    + button('reopen', rating === 'INTENTADO' ? 'Aún no había terminado · volver al problema' : 'Aún no había terminado · volver a la corrección', 'quiet'), { next: () => extra ? problem(extra) : problemTopic(p.Topic), home, reopen: () => problemReopen(id) });
+    + (more ? button('next', free ? 'Volver a todos los problemas' : extra ? 'Otro problema adicional' : 'Otro problema de ' + shortTopic(p), 'primary') : '') + button('home', 'Volver a Hoy', more ? '' : 'primary')
+    + button('reopen', rating === 'INTENTADO' ? 'Aún no había terminado · volver al problema' : 'Aún no había terminado · volver a la corrección', 'quiet'), { next: () => free ? bankAll(p.Topic) : extra ? problem(extra) : problemTopic(p.Topic), home, reopen: () => problemReopen(id) });
 }
 
 // ---------- Retos de test (Torre 0.10.119) ----------
@@ -957,7 +1013,7 @@ async function driveFind(q) { return (await (await drive('drive/v3/files?fields=
 async function cloudSetup() {
   const folder = (await driveFind(`name = '${CLOUD_FOLDER}' and mimeType = 'application/vnd.google-apps.folder'`)) || (await driveCreate(CLOUD_FOLDER, null, null));
   const file = (await driveFind(`name = 'estado.json' and '${folder.id}' in parents`)) || (await driveCreate('estado.json', folder.id, '{}'));
-  cloud.folder = folder.id; cloud.file = file.id; cloud.md5 = null; keepCloud();
+  cloud.folder = folder.id; cloud.file = file.id; cloud.md5 = cloud.bank = null; keepCloud();
 }
 async function cloudInfo() {
   if (cloud.file) {
@@ -985,6 +1041,7 @@ async function cloudSync(manual) {
     const info = await cloudInfo(), sent = await cloudPush();
     try { await notesPush(); } catch (err) { console.warn('Notas: ' + (err.message || err)); }   // las notas no paran la sincronización
     try { await boardsPush(); } catch (err) { console.warn('Pizarras: ' + (err.message || err)); }
+    try { await bankPull(); } catch (err) { console.warn('Problemas: ' + (err.message || err)); }
     if (Number(info.size) < 100) sync.text = 'Conectado. Falta que la Torre del PC deje tu estado: ábrela o ciérrala una vez.';
     else {
       if (info.md5Checksum !== cloud.md5) { sync.ready = await (await drive('drive/v3/files/' + cloud.file + '?alt=media')).text(); cloud.md5 = info.md5Checksum; }
@@ -1182,7 +1239,7 @@ function practice(focus = '') {
 
   if (s.Leg && s.Leg.Items.length) html += legHome(handlers2);
   if (s.Retos && s.Retos.length) html += retosHome(handlers2);
-  if (s.Problems && s.Problems.length) html += problemsHome(handlers2);
+  if (problems().length || bankItems().length) html += problemsHome(handlers2);
   html += retentionHome(handlers2);
   html += sealHome(handlers2);
 
@@ -1393,7 +1450,7 @@ async function loadState(text, auto) {
   for (const e of state.events) {
     const res = receipts.get(e.Id);
     const sheetName = e.Type === 'SHEET' && (snap.Sheets || []).find(x => x.Topic === e.Topic);
-    const problemName = e.Type === 'PROBLEM' && ((state.snap && state.snap.Problems) || []).concat(snap.Problems || []).find(x => x.Id === e.Problem);
+    const problemName = e.Type === 'PROBLEM' && ((state.snap && state.snap.Problems) || []).concat(snap.Problems || [], snap.AllProblems || []).find(x => x.Id === e.Problem);
     if (res && res !== APPLIED) state.notices.push({ what: (e.Type === 'DAY' ? 'Cambio de tu día de descanso' : e.Type === 'PLAN' ? 'Cumplimiento de una tarea del plan' : e.Type === 'TIME' || e.Type === 'FIN' ? 'Tiempo de estudio' : e.Type === 'CLASS' ? 'Clase dada por vista' : e.Type === 'UNIT' ? 'Repaso del sello' : e.Type === 'LONGRUNE' ? 'Repaso largo de una Runa' : e.Type === 'LEG' ? 'Pregunta de Legislación' : e.Type === 'SEAL' ? 'Sello de ' + e.Topic.replace('AEMET2026-', '') + ' (lo escrito está en el PDF)' : e.Type === 'REPASO' ? 'Repaso antes del sello' : e.Type === 'RETO' ? 'Reto de test de ' + (((snap.Retos || []).concat((state.snap && state.snap.Retos) || []).find(x => x.Question === e.Question) || {}).TopicName || 'un tema') : e.Type === 'PROBLEM' ? 'Problema ' + (problemName ? problemName.TopicName + ', ' + problemName.Label : e.Problem) : e.Type === 'SHEET' ? 'Hoja de Runas de ' + (sheetName ? sheetName.Name : e.Topic) : (e.Type === 'START' ? 'Empezar ' : 'Repaso de ') + (names.get(e.Key) || e.Key)) + ' (' + new Date(e.At).toLocaleString('es-ES', { dateStyle: 'short', timeStyle: 'short' }) + ')', reason: res });
   }
   const gone = state.events.filter(e => receipts.has(e.Id) && (e.Type === 'PROBLEM' || e.Type === 'SEAL'));
