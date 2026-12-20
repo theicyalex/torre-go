@@ -662,7 +662,7 @@ async function finishProblem(p, work, rating, cause) {
 
 // ---------- Retos de test (Torre 0.10.119) ----------
 const retos = () => (state.snap && state.snap.Retos) || [];
-const retoSent = r => state.events.some(e => e.Type === 'RETO' && (e.Kind === 'TALLER') === (r.Kind === 'TALLER') && e.Question === r.Question && (e.EchoId || null) === (r.EchoId || null));
+const retoSent = r => r.Kind === 'NUEVO' && state.events.some(e => e.Type === 'LEG' && !e.Before && isReading(e.Unit) && e.Question === r.Question) || state.events.some(e => e.Type === 'RETO' && (e.Kind === 'TALLER') === (r.Kind === 'TALLER') && e.Question === r.Question && (e.EchoId || null) === (r.EchoId || null));
 const retoReady = r => !retoSent(r) && (r.Kind !== 'ECO' || echoDue(r));
 const retoGroup = r => r.Topic + '|' + (r.Apartado || '');
 function retosHome(handlers) {
@@ -728,7 +728,12 @@ function retoResult(r, event, next, work) {
 
 // ---------- Legislación (Torre 0.10.121) ----------
 // Reto acumulativo de lo ya leído y tests antes y después de leer, con las reglas del PC. Antes de leer, un fallo no dice cuál era la buena.
-const LEG_RETO = 98, LEG_ALL = 99;
+// torre-go-27 · Lecturas de los apuntes (unidades 20 a 97, Torre 0.10.141): la teoría de otras asignaturas, con el mismo método. Antes de leer
+// salen preguntas escritas desde los apuntes; después, las oficiales, que cuentan también como retos del tema.
+const LEG_RETO = 98, LEG_ALL = 99, READING_FROM = 20;
+const isReading = unit => unit >= READING_FROM && unit < LEG_RETO;
+const readingOf = unit => (leg().Readings || []).find(r => r.Unit === unit);
+const legSubject = unit => { const r = readingOf(unit); return r ? r.Subject : unit === LEG_RETO ? 'Reto acumulativo' : 'Legislación'; };
 const leg = () => (state.snap && state.snap.Leg) || { Items: [], Read: [], Units: [], Tasks: [] };
 const legItem = id => leg().Items.find(i => i.Id === id);
 const legLocal = id => state.events.filter(e => e.Type === 'LEG' && e.Question === id).pop();
@@ -739,14 +744,14 @@ function legReto() {
   return leg().Items.filter(i => read.has(i.Unit) && !legLocal(i.Id) && (!i.NextDate || i.NextDate <= today())).sort((a, b) => rank(a) - rank(b));
 }
 function legTest(unit, before) {
-  if (unit === LEG_ALL) return leg().Items.slice();
+  if (unit === LEG_ALL) return leg().Items.filter(i => !isReading(i.Unit));
   const rank = i => { const last = legLast(i); return last === false ? 1 : last === true ? 2 : 0; };
-  return leg().Items.filter(i => i.Unit === unit).sort((a, b) => rank(a) - rank(b)).slice(0, before ? 10 : 15);
+  return leg().Items.filter(i => i.Unit === unit && (!isReading(unit) || !!i.Before === before)).sort((a, b) => rank(a) - rank(b)).slice(0, before ? 10 : 15);
 }
 const legPhase = s => s.Unit === LEG_RETO ? 'Reto acumulativo' : s.Unit === LEG_ALL ? 'Test completo' : s.Before ? 'Antes de leer' : 'Después de leer';
 const legDoneToday = (unit, before) => { const d = state.drafts['leg-done']; return !!d && d.Day === today() && d.List.includes(unit + '|' + before); };
 function legHome(handlers) {
-  let html = '<h2>Legislación</h2>', n = 0; const open = state.drafts.leg;
+  let html = `<h2>${(leg().Readings || []).length ? 'Legislación y lecturas' : 'Legislación'}</h2>`, n = 0; const open = state.drafts.leg;
   const add = (text, fn, primary) => { const id = 'leg-' + n++; html += button(id, text, primary ? 'primary' : ''); handlers[id] = fn; };
   if (open) add(`SEGUIR · ${legPhase(open)} · pregunta ${open.Index + 1} de ${open.Ids.length}`, () => legQuestion(), true);
   const reto = legReto(); if (reto.length) add(`Reto acumulativo · ${reto.length === 1 ? '1 pregunta' : reto.length + ' preguntas'} de lo que ya has leído`, () => legStart(LEG_RETO, false, 'Reto acumulativo · lo que ya has leído', reto));
@@ -754,17 +759,25 @@ function legHome(handlers) {
     const list = legTest(t.Unit, t.Before); if (list.length) add(`Hoy · ${t.Title.replace(/^Legislación · /, '')} · ${list.length} preguntas`, () => legStart(t.Unit, t.Before, t.Title.replace(/^Legislación · /, ''), list));
   }
   if (!n) html += '<p class="muted">Hoy no te toca ninguna pregunta.</p>';
+  const choose = (name, unit, size) => {
+    html += `<p class="muted small">${esc(name)} · ${size}</p><div class="row">`;
+    for (const before of [true, false]) { const id = 'leg-' + n++; html += `<button type="button" class="chip" id="${id}">${before ? 'Antes de leer' : 'Después de leer'}</button>`; handlers[id] = () => legStart(unit, before, name, legTest(unit, before)); }
+    html += '</div>';
+  };
+  if ((leg().Readings || []).length) {
+    html += '<details><summary class="muted small">Elegir una lectura de los apuntes</summary>';
+    for (const r of leg().Readings) choose(r.Subject + ' · ' + r.Title, r.Unit, `${legTest(r.Unit, true).length} antes y ${legTest(r.Unit, false).length} después<br>${esc(r.Pages)}`);
+    html += '</details>';
+  }
   html += '<details><summary class="muted small">Elegir los artículos</summary>';
   leg().Units.forEach((name, unit) => {
     const total = leg().Items.filter(i => i.Unit === unit).length; if (!total) return;
-    html += `<p class="muted small">${esc(name)} · ${total === 1 ? '1 pregunta' : total + ' preguntas'}</p><div class="row">`;
-    for (const before of [true, false]) { const id = 'leg-' + n++; html += `<button type="button" class="chip" id="${id}">${before ? 'Antes de leer' : 'Después de leer'}</button>`; handlers[id] = () => legStart(unit, before, name, legTest(unit, before)); }
-    html += '</div>';
+    choose(name, unit, total === 1 ? '1 pregunta' : total + ' preguntas');
   });
   return html + '</details>';
 }
 async function legStart(unit, before, title, list) {
-  if (state.drafts.leg && !confirm('Tienes otro test de Legislación a medias. Lo respondido se conserva. ¿Empezar este?')) return;
+  if (state.drafts.leg && !confirm('Tienes otro test de lectura a medias. Lo respondido se conserva. ¿Empezar este?')) return;
   state.drafts.leg = { Unit: unit, Before: before, Title: title, Ids: list.map(i => i.Id), Index: 0, Wrong: [] }; await save(); legQuestion();
 }
 const legBody = i => i.Extra ? `<div class="note law">${esc(i.Text)}</div>` : crops(i.Image, 'Pregunta');
@@ -774,7 +787,7 @@ function legQuestion() {
   if (s.Index >= s.Ids.length) return legEnd();
   studying('LEG');
   const i = legItem(s.Ids[s.Index]); let pick = null;
-  show(`<h1>Legislación</h1><p class="muted">${esc(legPhase(s))} · ${esc(s.Title)} · ${s.Index + 1} de ${s.Ids.length}</p><p class="muted small">${esc(i.Label)}</p>` + legBody(i)
+  show(`<h1>${esc(legSubject(i.Unit))}</h1><p class="muted">${esc(legPhase(s))} · ${esc(s.Title)} · ${s.Index + 1} de ${s.Ids.length}</p><p class="muted small">${esc(i.Label)}</p>` + legBody(i)
     + `<div class="choices ${i.Extra ? 'long' : ''}" role="radiogroup" aria-label="Respuesta">${'abcd'.slice(0, i.Options).split('').map((c, k) => `<button type="button" class="chip choice" role="radio" aria-checked="false" data-choice="${c}">${c})${i.Extra ? ' ' + esc(i.Choices[k]) : ''}</button>`).join('')}</div><p class="error-box" id="problem"></p>`
     + button('check', 'COMPROBAR', 'primary') + button('back', 'Dejarlo para luego', 'quiet'), {
     check: async () => {
@@ -791,15 +804,15 @@ function legResult(s, i, pick) {
   const ok = pick === i.Answer, text = c => c + ')' + (i.Extra ? ' ' + i.Choices['abcd'.indexOf(c)] : '');
   const line = ok ? 'La correcta es ' + text(i.Answer) : s.Before ? 'Has elegido ' + text(pick) : 'Has elegido ' + text(pick) + ' La correcta es ' + text(i.Answer);
   const where = ok ? 'Está en ' + i.Article + '.' : s.Before ? 'No te digo cuál es: búscalo al leer en ' + i.Article + '.' : 'Búscalo en el texto (' + i.Article + '), márcalo y entiende por qué has fallado.';
-  show(`<h1>${ok ? 'Respuesta correcta' : 'Respuesta incorrecta'}</h1><div class="note ${ok ? 'good' : 'bad'}">${esc(line)}</div><p>${esc(where)}</p>` + legBody(i) + doubtBox() + button('next', s.Index < s.Ids.length ? 'SIGUIENTE' : 'VER EL RESULTADO', 'primary') + button('home', 'Dejarlo para luego', 'quiet'), { next: legQuestion, home });
-  doubtWire('Legislación · ' + i.Label + ' · ' + i.Article + ' (' + i.Id + ')');
+  show(`<h1>${ok ? 'Respuesta correcta' : 'Respuesta incorrecta'}</h1><div class="note ${ok ? 'good' : 'bad'}">${esc(line)}</div><p>${esc(where)}</p>` + (i.Explain && !s.Before ? `<div class="note">${esc(i.Explain)}</div>` : '') + legBody(i) + doubtBox() + button('next', s.Index < s.Ids.length ? 'SIGUIENTE' : 'VER EL RESULTADO', 'primary') + button('home', 'Dejarlo para luego', 'quiet'), { next: legQuestion, home });
+  doubtWire(legSubject(i.Unit) + ' · ' + i.Label + ' · ' + i.Article + ' (' + i.Id + ')');
 }
 async function legEnd() {
   const s = state.drafts.leg, wrong = s.Wrong.map(legItem).filter(Boolean), done = state.drafts['leg-done'];
   state.drafts['leg-done'] = { Day: today(), List: (done && done.Day === today() ? done.List : []).concat(s.Unit + '|' + s.Before) }; delete state.drafts.leg;
   finished(s.Unit === LEG_RETO ? 'L:reto' : s.Unit === LEG_ALL ? 'L:completo' : 'L:' + s.Unit + (s.Before ? ':antes' : '')); await save();
   show(`<h1>${esc(legPhase(s))} · hecho</h1><p>${esc(s.Title)}</p><div class="note ${wrong.length ? '' : 'good'}">${s.Ids.length - wrong.length} de ${s.Ids.length} correctas</div>`
-    + (wrong.length ? `<h2>${s.Before ? 'Al leer, fíjate en' : 'Busca cada fallo en el texto'}</h2><ul>${wrong.map(i => `<li>${esc(i.Article)} · ${esc(i.Label)}${s.Before ? '' : ' · correcta: ' + esc(i.Answer)}</li>`).join('')}</ul>` : '')
+    + (wrong.length ? `<h2>${s.Before ? 'Al leer, fíjate en' : 'Busca cada fallo en el texto'}</h2><ul>${wrong.map(i => `<li>${esc(i.Article)} · ${esc(i.Extra && isReading(i.Unit) ? i.Text : i.Label)}${s.Before ? '' : ' · correcta: ' + esc(i.Answer)}</li>`).join('')}</ul>` : '')
     + `<p class="muted small">${state.snap && state.snap.Study ? 'Si es una tarea del plan, la Torre la marcará como hecha al sincronizar.' : 'Si es una tarea del plan, márcala como hecha en la Torre.'}</p>` + button('home', 'Volver a Hoy', 'primary'), { home });
 }
 

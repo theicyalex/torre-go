@@ -181,8 +181,8 @@ function planTask(t, date = today()) {
     else if (uiStudied('AEMET2026-' + match[1])) used = 'apartado';
   } else if (law || item === 'L:reto') {
     const unit = law ? Number(law[1]) : LEG_RETO, before = !!(law && law[2]), list = law ? legTest(unit, before) : legReto();
-    if (list.length) actions.push(['open', 'Abrir el test de Legislación', () => legStart(unit, before, t.Title, list)]);
-    else html += '<p class="muted">' + (law ? 'No hay preguntas de estos artículos.' : 'No te queda ninguna pregunta por hoy: las que aciertas vuelven dentro de unos días.') + '</p>';
+    if (list.length) actions.push(['open', item === 'L:reto' ? 'Abrir el reto acumulativo' : isReading(unit) ? 'Abrir el test' : 'Abrir el test de Legislación', () => legStart(unit, before, t.Title, list)]);
+    else html += '<p class="muted">' + (law ? isReading(unit) ? 'No hay preguntas de esta lectura en el estado que tiene este iPad. Sincroniza.' : 'No hay preguntas de estos artículos.' : 'No te queda ninguna pregunta por hoy: las que aciertas vuelven dentro de unos días.') + '</p>';
   } else if (t.Kind === 'RUNES') actions.push(['open', 'Abrir las Runas', () => practice('Runas')]);
   else if (t.Kind === 'REVIEW') actions.push(['open', 'Abrir los repasos', () => practice('Repasos')]);
   else if (t.Kind === 'TRANSFER') actions.push(['open', 'Abrir el taller', () => reto(() => retos().filter(r => r.Kind === 'TALLER' && retoReady(r)))]);
@@ -255,7 +255,7 @@ function progressWeek() {
   const work = days.filter(d => d.planned), target = work.reduce((a, d) => a + d.planned, 0) - (work.length > 1 ? Math.max(...work.map(d => d.planned)) : 0);
   return { days, percent: target > 0 ? Math.round(100 * Math.min(1, work.reduce((a, d) => a + d.done, 0) / target)) : -1, local: days.some(d => d.change) };
 }
-const WAITING = [['RETO', 'pregunta', 'preguntas'], ['LEG', 'pregunta de Legislación', 'preguntas de Legislación'], ['PROBLEM', 'problema', 'problemas'], ['SHEET', 'hoja de Runas', 'hojas de Runas'], ['REVIEW', 'Runa', 'Runas'], ['LONGRUNE', 'repaso largo de Runa', 'repasos largos de Runas'], ['UNIT', 'repaso de un sello', 'repasos de sellos'], ['REPASO', 'repaso antes del sello', 'repasos antes del sello'], ['SEAL', 'sello entregado', 'sellos entregados'], ['CLASS', 'clase vista', 'clases vistas']];
+const WAITING = [['RETO', 'pregunta', 'preguntas'], ['LEG', 'pregunta de lectura', 'preguntas de lecturas'], ['PROBLEM', 'problema', 'problemas'], ['SHEET', 'hoja de Runas', 'hojas de Runas'], ['REVIEW', 'Runa', 'Runas'], ['LONGRUNE', 'repaso largo de Runa', 'repasos largos de Runas'], ['UNIT', 'repaso de un sello', 'repasos de sellos'], ['REPASO', 'repaso antes del sello', 'repasos antes del sello'], ['SEAL', 'sello entregado', 'sellos entregados'], ['CLASS', 'clase vista', 'clases vistas']];
 const waitingText = list => WAITING.map(([type, one, many]) => [list.filter(e => e.Type === type).length, one, many]).filter(x => x[0]).map(x => plural(...x)).join(' · ');
 function progressScreen(subject) {
   const g = state.snap && state.snap.Progress;
