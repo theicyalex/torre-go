@@ -45,8 +45,11 @@ const longDay = s => parseDay(s).toLocaleDateString('es-ES', { weekday: 'long', 
 const stamp = () => { const d = new Date(); return isoDay(d).replace(/-/g, '') + '-' + pad(d.getHours()) + pad(d.getMinutes()) + pad(d.getSeconds()); };
 const uid = () => (crypto.randomUUID ? crypto.randomUUID() : Date.now().toString(36) + Math.random().toString(36).slice(2));
 
+// torre-go-22 · «Hoy quiero estudiar»: lo elegido aquí manda hasta que la Torre lo recoja (entonces ya viene en RestDates).
+const restChoice = day => state.events.filter(e => e.Type === 'DAY' && e.Day === day).slice(-1)[0];
 function isRest(day) {
   const s = state.snap; if (!s) return false;
+  const mine = restChoice(day); if (mine) return mine.Response === 'REST';
   if (s.RestDates.includes(day)) return true;
   const first = s.GeneratedAt.slice(0, 10);
   return day > addDays(first, 89) && parseDay(day).getDay() === 0;
@@ -90,7 +93,7 @@ function sheetsDoneToday() { const d = state.drafts['sheets-done']; return d && 
 function dueSheets() {
   if (isRest(today())) return [];
   const order = h => (h.Topic.includes('-MET-') ? '0' : '1') + h.Topic;
-  const fresh = isoDay(new Date(state.snap.GeneratedAt)) === today();
+  const fresh = isoDay(new Date(state.snap.GeneratedAt)) === today() && !state.snap.RestDates.includes(today());  // preparado en descanso, el estado no trae hojas para hoy
   const open = sheets().filter(h => !sheetSent(h.Topic) && (h.Due || (!fresh && h.NextDate && h.NextDate <= today())));
   if (fresh) return open;
   return open.sort((a, b) => order(a).localeCompare(order(b))).slice(0, Math.max(0, SHEETS_PER_DAY - sheetsDoneToday()));
@@ -1346,7 +1349,7 @@ async function loadState(text, auto) {
     const res = receipts.get(e.Id);
     const sheetName = e.Type === 'SHEET' && (snap.Sheets || []).find(x => x.Topic === e.Topic);
     const problemName = e.Type === 'PROBLEM' && ((state.snap && state.snap.Problems) || []).concat(snap.Problems || []).find(x => x.Id === e.Problem);
-    if (res && res !== APPLIED) state.notices.push({ what: (e.Type === 'PLAN' ? 'Cumplimiento de una tarea del plan' : e.Type === 'TIME' || e.Type === 'FIN' ? 'Tiempo de estudio' : e.Type === 'CLASS' ? 'Clase dada por vista' : e.Type === 'UNIT' ? 'Repaso del sello' : e.Type === 'LONGRUNE' ? 'Repaso largo de una Runa' : e.Type === 'LEG' ? 'Pregunta de Legislación' : e.Type === 'SEAL' ? 'Sello de ' + e.Topic.replace('AEMET2026-', '') + ' (lo escrito está en el PDF)' : e.Type === 'REPASO' ? 'Repaso antes del sello' : e.Type === 'RETO' ? 'Reto de test de ' + (((snap.Retos || []).concat((state.snap && state.snap.Retos) || []).find(x => x.Question === e.Question) || {}).TopicName || 'un tema') : e.Type === 'PROBLEM' ? 'Problema ' + (problemName ? problemName.TopicName + ', ' + problemName.Label : e.Problem) : e.Type === 'SHEET' ? 'Hoja de Runas de ' + (sheetName ? sheetName.Name : e.Topic) : (e.Type === 'START' ? 'Empezar ' : 'Repaso de ') + (names.get(e.Key) || e.Key)) + ' (' + new Date(e.At).toLocaleString('es-ES', { dateStyle: 'short', timeStyle: 'short' }) + ')', reason: res });
+    if (res && res !== APPLIED) state.notices.push({ what: (e.Type === 'DAY' ? 'Cambio de tu día de descanso' : e.Type === 'PLAN' ? 'Cumplimiento de una tarea del plan' : e.Type === 'TIME' || e.Type === 'FIN' ? 'Tiempo de estudio' : e.Type === 'CLASS' ? 'Clase dada por vista' : e.Type === 'UNIT' ? 'Repaso del sello' : e.Type === 'LONGRUNE' ? 'Repaso largo de una Runa' : e.Type === 'LEG' ? 'Pregunta de Legislación' : e.Type === 'SEAL' ? 'Sello de ' + e.Topic.replace('AEMET2026-', '') + ' (lo escrito está en el PDF)' : e.Type === 'REPASO' ? 'Repaso antes del sello' : e.Type === 'RETO' ? 'Reto de test de ' + (((snap.Retos || []).concat((state.snap && state.snap.Retos) || []).find(x => x.Question === e.Question) || {}).TopicName || 'un tema') : e.Type === 'PROBLEM' ? 'Problema ' + (problemName ? problemName.TopicName + ', ' + problemName.Label : e.Problem) : e.Type === 'SHEET' ? 'Hoja de Runas de ' + (sheetName ? sheetName.Name : e.Topic) : (e.Type === 'START' ? 'Empezar ' : 'Repaso de ') + (names.get(e.Key) || e.Key)) + ' (' + new Date(e.At).toLocaleString('es-ES', { dateStyle: 'short', timeStyle: 'short' }) + ')', reason: res });
   }
   const gone = state.events.filter(e => receipts.has(e.Id) && (e.Type === 'PROBLEM' || e.Type === 'SEAL'));
   state.events = state.events.filter(e => !receipts.has(e.Id));

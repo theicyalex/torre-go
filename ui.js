@@ -13,10 +13,49 @@ function uiNav(section) {
 }
 const uiPlan = () => state.snap && state.snap.Plan;
 // La misión de entrada va siempre la primera, como en la Torre del PC (petición del usuario, 15/12/2026).
-const uiDayTasks = day => [...day.Tasks.filter(t => t.Kind === 'ENTRY'), ...day.Tasks.filter(t => t.Kind !== 'ENTRY')];
+const uiDayTasks = day => { const list = day.Date === today() ? uiWithAhead(day.Tasks) : day.Tasks; return [...list.filter(t => t.Kind === 'ENTRY'), ...list.filter(t => t.Kind !== 'ENTRY')]; };
+// ---------- Adelantar trabajo (torre-go-22, petición del usuario del 20/12/2026) ----------
+// Igual que ADELANTAR en el PC: una tarea de otro día pasa a hoy. La misión de entrada, los repasos y el reto diario son de su día.
+const uiSame = (a, b) => a.Plan === b.Plan && a.Id === b.Id;
+const uiLast = (t, kinds) => state.events.filter(e => e.Type === 'PLAN' && e.Day === t.Plan && e.Key === t.Id && kinds.includes(e.Response)).slice(-1)[0];
+const uiCanAdvance = t => t.Plan > today() && !['ENTRY', 'REVIEW', 'RESERVE'].includes(t.Kind) && t.Item !== 'L:reto';
+// Lo de los días siguientes, cada tarea una vez y en el orden del plan.
+function uiFuture() {
+  const all = [];
+  if (uiPlan()) for (const d of uiPlan().Days) if (d.Date >= today()) for (const t of d.Tasks.concat(d.Moved.map(m => m.Task), d.Extra)) if (uiCanAdvance(t) && !all.some(x => uiSame(x, t))) all.push(t);
+  return all.sort((a, b) => a.Plan.localeCompare(b.Plan));
+}
+const uiPulled = t => { const e = uiLast(t, ['PULL', 'UNPULL']); return e ? e.Response === 'PULL' : t.Section === 'ADELANTADO'; };
+const uiDoneToday = t => { const e = uiLast(t, ['DONE', 'OPEN']); return !!e && e.Response === 'DONE' && isoDay(new Date(e.At)) === today(); };
+function uiWithAhead(tasks) {
+  const kept = tasks.filter(t => t.Section !== 'ADELANTADO' || uiPulled(t) || uiTaskDone(t));
+  const added = uiFuture().filter(t => (uiPulled(t) || uiDoneToday(t)) && !kept.some(x => uiSame(x, t)));
+  return kept.concat(added.map(t => ({ ...t, Section: 'ADELANTADO' })));
+}
+const AHEAD_DAYS = 3;
+function uiAhead(handlers, open) {
+  const mine = uiDayTasks(uiDay(today())), list = uiFuture().filter(t => !uiTaskDone(t) && !mine.some(x => uiSame(x, t) || t.Item && x.Item === t.Item && !uiTaskDone(x)));
+  const days = Array.from(new Set(list.map(t => t.Plan))).slice(0, AHEAD_DAYS);
+  if (!days.length) return '<p class="muted small">No queda nada que adelantar en el plan que tiene este iPad.</p>';
+  let html = `<details id="ahead" ${open ? 'open' : ''}><summary>Adelantar trabajo de los próximos días</summary><p class="muted small">Toca una tarea y pasa a hoy. Lo que hagas cuenta para hoy, y ya no te saldrá en su día.</p>`;
+  days.forEach((date, k) => {
+    html += `<h3>${esc(longDay(date))}</h3><section class="home-panel task-list">`;
+    list.filter(t => t.Plan === date).forEach((t, i) => { const id = 'ahead-' + k + '-' + i; html += uiTaskRow(t, id).replace('>PENDIENTE<', '>ADELANTAR<'); handlers[id] = () => uiPull(t); });
+    html += '</section>';
+  });
+  return html + '</details>';
+}
+async function uiPull(t) {
+  state.events.push({ Id: uid(), Type: 'PLAN', At: new Date().toISOString(), Day: t.Plan, Key: t.Id, Response: 'PULL' });
+  await save(); planTask({ ...t, Section: 'ADELANTADO' });
+}
+async function uiRestChoice(response) {
+  state.events.push({ Id: uid(), Type: 'DAY', At: new Date().toISOString(), Day: today(), Response: response });
+  await save(); home();
+}
 const uiDay = date => uiPlan() && uiPlan().Days.find(d => d.Date === date);
 function uiTaskDone(t) {
-  const local = state.events.filter(e => e.Type === 'PLAN' && e.Day === t.Plan && e.Key === t.Id).slice(-1)[0];
+  const local = uiLast(t, ['DONE', 'OPEN']);
   return local ? local.Response === 'DONE' : t.Done || uiJustDone(t);
 }
 // Terminada aquí y aún sin sincronizar: la Torre del PC la marcará con estas mismas reglas. Un test hecho una vez marca una sola tarea.
@@ -29,7 +68,7 @@ function uiJustDone(t) {
   if (reto) { const mine = retos().filter(r => r.Kind === 'NUEVO' && r.Topic === 'AEMET2026-' + reto[1] && r.Apartado === reto[2]); return mine.length > 0 && mine.every(retoSent); }
   return t.Kind === 'TRANSFER' && ended('TRANSFER');
 }
-const uiPendingMark = t => !t.Done && uiJustDone(t) || state.events.some(e => e.Type === 'PLAN' && e.Day === t.Plan && e.Key === t.Id);
+const uiPendingMark = t => !t.Done && uiJustDone(t) || !!uiLast(t, ['DONE', 'OPEN']);
 const uiTaskIcon = t => t.Kind === 'ORACLE' ? 'play' : t.Kind === 'RUNES' ? 'rune' : t.Kind === 'REVIEW' ? 'seal' : (t.Item || '').startsWith('L:') ? 'folder' : 'notebook';
 // torre-go-20 · Los repasos enseñan también el tiempo real de hoy: los minutos previstos son solo una estimación (nota del 19/12).
 const uiRealTime = (t, date) => { const m = t.Kind === 'REVIEW' && date === today() ? Math.round(spentToday('REPASO') / 60) : 0; return m ? hoursText(m) + ' reales hoy' : ''; };
@@ -60,21 +99,18 @@ function renderToday() {
   if (day && isRest(today())) {
     // Igual que en el PC: en descanso no toca nada, pero se puede estudiar.
     const left = uiDayTasks(day).filter(t => !uiTaskDone(t));
-    html += '<section class="home-panel"><h2>Hoy es tu día libre</h2><p class="muted">Descansa: hoy no te toca nada. Si te apetece estudiar, lo que hagas cuenta igual.</p></section>';
-    if (left.length) {
-      html += `<details><summary>Ver lo que quedó pendiente · ${left.length === 1 ? '1 tarea' : left.length + ' tareas'}</summary><section class="home-panel task-list">`;
-      left.forEach((t, i) => { const id = 'today-task-' + i; html += uiTaskRow(t, id); handlers[id] = () => planTask(t); });
-      html += '</section></details>';
-    }
+    html += `<section class="home-panel"><h2>Hoy es tu día libre</h2><p class="muted">Hoy no te toca nada. Si prefieres estudiar, tendrás a mano tus repasos, tus hojas de Runas${left.length ? ', lo que quedó pendiente (' + plural(left.length, 'tarea', 'tareas') + ')' : ''} y el trabajo de los próximos días.</p>${button('study-today', 'Hoy quiero estudiar', 'primary')}</section>`;
+    handlers['study-today'] = () => uiRestChoice('STUDY');
     html += button('plan', 'Ver el plan completo', 'quiet');
   } else if (day) {
+    const free = day.Rest || state.snap.RestDates.includes(today());  // descanso que has elegido estudiar
     const tasks = uiDayTasks(day), done = tasks.filter(uiTaskDone), left = tasks.filter(t => !uiTaskDone(t));
     const percent = tasks.length ? Math.round(done.length / tasks.length * 100) : 0;
     html += `<section class="home-panel"><div class="plan-heading"><h2>Tu plan de hoy</h2><span>${done.length} de ${tasks.length} tareas</span></div>`
       + (tasks.length ? `<div class="pixel-progress" role="progressbar" aria-label="Tareas hechas del plan de hoy" aria-valuemin="0" aria-valuemax="${tasks.length}" aria-valuenow="${done.length}"><span style="width:${percent}%"></span></div>` : '')
-      + `<p class="muted small">${tasks.length ? left.length ? 'A tu ritmo: lo que no acabes hoy sigue mañana.' : 'Has hecho lo previsto para hoy. Si quieres, puedes adelantar.' : day.Rest || isRest(today()) ? 'Hoy es día de descanso.' : 'No hay tareas previstas para hoy.'}</p>`
+      + `<p class="muted small">${tasks.length ? left.length ? 'A tu ritmo: lo que no acabes hoy sigue mañana.' : 'Has hecho lo previsto para hoy. Si quieres, puedes adelantar.' : free ? 'Hoy no tenías nada previsto: elige abajo qué adelantar.' : 'No hay tareas previstas para hoy.'}</p>`
       + (uiPlan().GeneratedDay !== today() ? '<p class="muted small">Previsión del último estado. Sincroniza para actualizar la distribución de tareas.</p>' : '') + '</section>';
-    if (day.Note) html += `<p class="muted small day-note">${esc(day.Note)}</p>`;
+    if (day.Note && !free) html += `<p class="muted small day-note">${esc(day.Note)}</p>`;
     if (left.length) {
       const next = left[0]; handlers.next = () => planTask(next);
       html += `<section class="home-panel next-task"><p class="eyebrow">${uiIcon('play')} SIGUIENTE ACTIVIDAD</p><h2>${esc(next.Title)}</h2><p class="muted">${uiMeta(next)}</p><div class="next-actions"><span class="muted small">${esc(next.Technique || 'A tu ritmo, según el plan del PC.')}</span>${button('next', 'Continuar →', 'primary')}</div></section>`;
@@ -84,6 +120,12 @@ function renderToday() {
       left.slice(1).concat(done).forEach((t, i) => { const id = 'today-task-' + i; html += uiTaskRow(t, id); handlers[id] = () => planTask(t); });
       html += '</section>';
     }
+    if (free) {
+      const reviews = dueRunes().length + dueSheets().length;
+      if (reviews) { html += button('reviews', 'Repasos y hojas de Runas de hoy · ' + reviews); handlers.reviews = () => practice(); }
+    }
+    html += uiAhead(handlers, free || !left.length);
+    if (free) { html += button('rest-today', 'Al final descanso', 'quiet'); handlers['rest-today'] = () => uiRestChoice('REST'); }
     if (day.Moved.length || day.Extra.length) html += `<p class="muted small">${day.Moved.length ? day.Moved.length + ' tareas pasan a otro día. ' : ''}${day.Extra.length ? day.Extra.length + ' tareas extra quedan fuera de la jornada. ' : ''}Puedes consultarlas en el plan completo.</p>`;
     html += button('plan', 'Ver el plan completo', 'quiet');
   } else {
@@ -173,6 +215,10 @@ function planTask(t, date = today()) {
     state.events.push({ Id: uid(), Type: 'PLAN', At: new Date().toISOString(), Day: t.Plan, Key: t.Id, Response: done ? 'OPEN' : 'DONE' });
     await save(); home();
   };
+  if (!done && t.Plan > today() && uiPulled(t)) {
+    html += button('unpull', 'Dejarla para el ' + longDay(t.Plan), 'quiet');
+    handlers.unpull = async () => { state.events.push({ Id: uid(), Type: 'PLAN', At: new Date().toISOString(), Day: t.Plan, Key: t.Id, Response: 'UNPULL' }); await save(); home(); };
+  }
   show(html + button('back', 'Volver', 'quiet'), handlers); wireLinks();
 }
 
@@ -228,7 +274,7 @@ function progressScreen(subject) {
   if (plan.percent >= 0) html += `<p>Plan cumplido: <strong>${plan.percent} %</strong>${plan.local ? ' <span class="muted small">(con lo de este iPad)</span>' : ''}</p>` + progressBar([[plan.percent, 'var(--cyan)'], [100 - plan.percent, 'transparent']], 'Plan cumplido esta semana: ' + plan.percent + ' %');
   html += `<p>Tiempo de estudio: <strong>${hoursText(weekMinutes)}</strong>${extra ? ` <span class="muted small">(${hoursText(extra)} por recoger en la Torre)</span>` : ''}</p>`;
   html += '<ul class="progress-days">' + week.map(d => `<li><span>${esc(longDay(d.Date))}</span><span>${d.Minutes ? hoursText(d.Minutes) : '—'}${d.Planned ? ` · plan ${d.Done} de ${d.Planned} min` : ''}</span></li>`).join('') + '</ul></section>';
-  const open = answers().filter(e => e.Type !== 'PLAN'), text = waitingText(open);
+  const open = answers().filter(e => e.Type !== 'PLAN' && e.Type !== 'DAY'), text = waitingText(open);
   if (text) html += `<section class="home-panel"><h2>Por recoger en la Torre</h2><p>${esc(text)}.</p><p class="muted small">Ya está guardado en el iPad. Entrará en el dominio de cada tema cuando la Torre sincronice.</p></section>`;
   if (g.FlameCounted) {
     html += `<section class="home-panel"><h2>La Llama del Éter</h2><p>Encendida <strong>${g.FlameLit} de ${g.FlameCounted}</strong> días de plan en los últimos 14 · objetivo: ${g.FlameGoal}. Los días libres no cuentan.</p>`
