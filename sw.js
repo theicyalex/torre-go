@@ -1,5 +1,5 @@
 // Guarda la app para que funcione sin conexión. Cambia VERSION al publicar cambios.
-const VERSION = 'torre-go-22';
+const VERSION = 'torre-go-23';
 const FILES = ["./", "index.html", "styles.css", "design.css", "app.js", "ui.js", "shapes.js", "notes.js", "boards.js", "manifest.webmanifest", "VT323-Regular.ttf", "icon-180.png", "icon-192.png", "icon-512.png", "assets/armillary.png", "assets/check.png", "assets/folder.png", "assets/gear.png", "assets/home.png", "assets/JetBrainsMono-Bold.ttf", "assets/JetBrainsMono-Regular.ttf", "assets/notebook.png", "assets/palace.png", "assets/play.png", "assets/rune.png", "assets/seal.png", "assets/target.png"];
 
 self.addEventListener('install', e => { e.waitUntil(caches.open(VERSION).then(c => c.addAll(FILES.map(f => new Request(f, { cache: 'reload' })))).then(() => self.skipWaiting())); });

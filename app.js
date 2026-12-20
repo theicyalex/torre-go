@@ -1308,8 +1308,19 @@ function sheet(h) {
   } else {
     html += (hasInk(d.Ink) ? '<h2>Original</h2>' + reference(f) + runeFix(d.Ink) : '<p>Compara lo que has escrito en papel con la original:</p>' + reference(f))
       + button('full', 'La recordé completa', 'primary') + button('part', 'La recordé en parte') + button('fail', 'No la recordé o me equivoqué') + doubtBox();
-    const rate = rating => async () => { d.Ratings.push({ FormulaId: f.Formula.Id, Rating: rating }); d.Index++; d.Revealed = false; delete d.Ink; await save(); sheet(h); };
+    const rate = rating => async () => { d.Ratings.push({ FormulaId: f.Formula.Id, Rating: rating }); d.Index++; d.Revealed = false; d.Prev = d.Ink; delete d.Ink; await save(); sheet(h); };
     handlers.full = rate('COMPLETA'); handlers.part = rate('PARCIAL'); handlers.fail = rate('FALLO');
+  }
+  // torre-go-23 · Pulsar sin querer no tenía vuelta atrás (aviso del usuario, 20/12). Se deshace paso a paso: de comparar a escribir y de una
+  // Runa a la anterior. Si no queda nada escrito que comparar, la anterior vuelve sin enseñar la solución.
+  if (d.Revealed) { html += button('undo', 'Aún no había terminado · seguir escribiendo', 'quiet'); handlers.undo = async () => { d.Revealed = false; await save(); sheet(h); }; }
+  else if (d.Ratings.length) {
+    html += button('undo', 'Volver a la Runa anterior', 'quiet');
+    handlers.undo = async () => {
+      if (hasInk(d.Ink) && !confirm('Lo que has escrito en esta Runa se borrará. ¿Volver a la anterior?')) return;
+      const last = d.Ratings.pop(); do d.Index--; while (d.Index > 0 && (formula(h.Runes[d.Index]) || { Formula: {} }).Formula.Id !== last.FormulaId);
+      d.Ink = d.Prev; delete d.Prev; if (!d.Ink) delete d.Ink; d.Revealed = hasInk(d.Ink); await save(); sheet(h);
+    };
   }
   html += button('later', 'Guardar y volver a Hoy', 'quiet');
   show(html, handlers);
