@@ -63,3 +63,6 @@ body{display:flex;flex-direction:column;min-height:100vh;min-height:100dvh}body>
 
 /* torre-go-20 · El margen de seguridad de abajo lo pone el menú; si además lo ponía el cuerpo, quedaba una franja vacía bajo el menú (captura del 20/12). Donde no hay menú, lo pone el contenido. */
 body{padding-bottom:0}body.working main{padding-bottom:calc(32px + env(safe-area-inset-bottom))}body.writing main{padding-bottom:calc(48px + env(safe-area-inset-bottom))}
+
+/* torre-go-24 · Separación entre el lienzo y los botones, para que la mano no los roce. */
+body.writing #ink{margin-bottom:72px}

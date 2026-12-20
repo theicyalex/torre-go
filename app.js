@@ -126,11 +126,27 @@ function show(html, handlers) {
   uiNav();
   view.replaceChildren(el(html));
   // Con un lienzo delante, la barra de abajo queda bajo la mano: se quita para que un roce no te saque de la pantalla.
-  document.body.classList.toggle('writing', !!view.querySelector('#ink'));
+  document.body.classList.toggle('writing', !!view.querySelector('#ink')); palm.wrote = false;
   for (const [id, fn] of Object.entries(handlers || {})) { const node = view.querySelector('#' + id); if (node) node.addEventListener('click', guard(fn)); }
   window.scrollTo(0, 0); view.focus({ preventScroll: true });
 }
 function guard(fn) { return async ev => { try { await fn(ev); } catch (err) { alert(err.message || String(err)); } }; }
+// torre-go-24 · Al escribir, la mano se apoya en la pantalla y rozaba los botones de debajo del lienzo (aviso del usuario, 20/12).
+// Si en esta pantalla hay algo escrito con el lápiz, esos botones se pulsan con el lápiz; con el dedo, antes preguntan. Sin lápiz todo sigue igual.
+const palm = { wrote: false, pen: 0, down: new WeakMap() };
+const PALM_WAIT = 700; // milisegundos tras el último contacto del lápiz en los que un toque de la mano no cuenta
+const palmButton = ev => document.body.classList.contains('writing') && ev.target.closest ? ev.target.closest('#view button.action, #view a.action') : null;
+for (const type of ['pointerdown', 'pointermove', 'pointerup']) document.addEventListener(type, ev => {
+  if (ev.pointerType === 'pen' && (type !== 'pointermove' || ev.buttons)) { palm.pen = Date.now(); if (type === 'pointerdown' && ev.target.id === 'ink') palm.wrote = true; }
+  if (type === 'pointerdown') { const b = palmButton(ev); if (b) palm.down.set(b, { touch: ev.pointerType === 'touch', busy: Date.now() - palm.pen < PALM_WAIT }); }
+}, { capture: true, passive: true });
+document.addEventListener('click', ev => {
+  const b = palmButton(ev), down = b && palm.down.get(b); if (!down) return;
+  palm.down.delete(b);
+  if (!palm.wrote || !down.touch || b.id === 'doubt-save') return;
+  if (!down.busy && Date.now() - palm.pen >= PALM_WAIT && confirm('Has tocado «' + b.textContent.trim() + '» con el dedo o con la mano. ¿Seguir?')) return;
+  ev.preventDefault(); ev.stopImmediatePropagation();
+}, true);
 const button = (id, text, cls = '') => `<button type="button" class="action ${cls}" id="${id}">${esc(text)}</button>`;
 
 function reference(f) {
@@ -226,7 +242,7 @@ function inkHit(s, x, y, radius) {
 
 // opt.save: cómo se guarda; opt.fix: se escribe en carmesí y no se puede tocar lo que ya había.
 function inkEdit(draft, changed, opt = {}) {
-  const canvas = view.querySelector('#ink'), tool = id => view.querySelector('#ink-' + id);
+  const canvas = view.querySelector('#ink'), tool = id => view.querySelector('#ink-' + id); if (hasInk(draft.Ink)) palm.wrote = true;
   const ink = draft.Ink || (draft.Ink = { H: INK_H, S: [] });
   const past = [], units = ink.W || INK_W, store = opt.save || save, mine = s => !opt.fix || s.color === 2;
   let ctx, color = opt.fix ? 2 : 0, erasing = false, active = null, stroke = null, before = null, rubbed = null, raw = null, penAt = 0;
@@ -430,6 +446,10 @@ function problemsHome(handlers) {
   });
   if (extras.length) { html += button('extra', 'Problemas adicionales mezclados · ' + extras.length); handlers.extra = () => problem(extras[0]); }
   if (!list.length) html += '<p class="muted">No te queda ningún problema por hacer.</p>';
+  // Los que aún no se han enviado se pueden volver a abrir. En cuanto salen hacia la Torre, ya no.
+  const unsent = state.events.filter(e => e.Type === 'PROBLEM' && !e.Exported).map(e => ({ e, p: problems().find(p => p.Id === e.Problem) })).filter(x => x.p);
+  if (unsent.length) html += '<details><summary class="muted small">Terminados sin enviar · volver a la corrección</summary>' + unsent.map((x, i) => button('reopen-' + i, shortTopic(x.p) + ' · ' + x.p.Label, 'quiet')).join('') + '</details>';
+  unsent.forEach((x, i) => { handlers['reopen-' + i] = () => problemReopen(x.e.Id); });
   const later = problems().filter(p => p.Kind === 'ECO' && !problemSent(p.Id) && !problemReady(p)).sort((a, b) => a.NextDate.localeCompare(b.NextDate));
   if (later.length) html += `<p class="muted small">Próximos repasos de Ecos: ${later.slice(0, 4).map(p => esc(shortTopic(p) + ', ' + p.Label) + ' (' + (p.NextDate <= today() ? 'pendiente; hoy descansas' : esc(longDay(p.NextDate))) + ')').join('; ')}${later.length > 4 ? ' y ' + (later.length - 4) + ' más' : ''}.</p>`;
   return html;
@@ -558,6 +578,16 @@ function problemCause(p, work, rating) {
   show(html + button('none', 'Prefiero no indicar la causa', 'quiet') + ' ' + button('back', 'Volver a la corrección', 'quiet'), handlers);
 }
 const plainSheet = s => ({ W: s.W, H: s.H, S: s.S.map(t => ({ C: t.color || 0, P: Array.from(t) })) });
+// Deshace un problema registrado que aún no ha salido del iPad: vuelve a estar a medias, con lo escrito, para seguir con la corrección.
+async function problemReopen(id) {
+  const e = state.events.find(x => x.Id === id), p = e && problems().find(x => x.Id === e.Problem);
+  if (!p || e.Exported || sync.running) throw new Error('Este problema ya se está enviando a la Torre y no se puede volver a abrir aquí.');
+  const sheets = ((await db.get('e:' + id)) || []).map(s => ({ W: s.W, H: s.H, S: s.S.map(t => t.C ? Object.assign(t.P.slice(), { color: t.C }) : t.P.slice()) }));
+  const work = { Id: p.Id, Ms: e.Seconds * 1000, StartedAt: e.StartedAt, Sheets: sheets.length ? sheets : [newSheet()], Cur: 0, Revealed: e.Rating !== 'INTENTADO', Declared: e.Rating !== 'VISTA' && e.Rating !== 'INTENTADO', Kind: e.Kind, Step: e.Step, Panel: e.Rating === 'INTENTADO' ? 'statement' : 'solution' };
+  await saveWork(work);   // primero lo escrito: si algo falla después, no se pierde
+  state.drafts['problem:' + p.Id] = true; state.events = state.events.filter(x => x !== e); await save(); await db.del('e:' + id);
+  return problem(p);
+}
 async function finishProblem(p, work, rating, cause) {
   const id = uid(), seconds = rating === 'VISTA' ? 0 : Math.round(work.Ms / 1000);
   const ink = work.Sheets.filter(hasInk).map(plainSheet);
@@ -569,7 +599,8 @@ async function finishProblem(p, work, rating, cause) {
   const more = work.Kind === 'ADICIONAL' ? !!extra : problems().some(x => x.Topic === p.Topic && x.Kind !== 'ADICIONAL' && problemReady(x));
   show(`<h1>Problema registrado</h1><div class="note ${rating === 'CORRECTA' || rating === 'INTENTADO' ? 'good' : 'bad'}">${esc(p.Label)} · ${name}${seconds ? ' · ' + clockText(seconds * 1000) : ''}</div>
     <p class="muted">Cuando pases tus intentos al PC, la Torre lo apuntará en la Sala de problemas y lo añadirá a tu cuaderno en PDF.</p>`
-    + (more ? button('next', extra ? 'Otro problema adicional' : 'Otro problema de ' + shortTopic(p), 'primary') : '') + button('home', 'Volver a Hoy', more ? '' : 'primary'), { next: () => extra ? problem(extra) : problemTopic(p.Topic), home });
+    + (more ? button('next', extra ? 'Otro problema adicional' : 'Otro problema de ' + shortTopic(p), 'primary') : '') + button('home', 'Volver a Hoy', more ? '' : 'primary')
+    + button('reopen', rating === 'INTENTADO' ? 'Aún no había terminado · volver al problema' : 'Aún no había terminado · volver a la corrección', 'quiet'), { next: () => extra ? problem(extra) : problemTopic(p.Topic), home, reopen: () => problemReopen(id) });
 }
 
 // ---------- Retos de test (Torre 0.10.119) ----------
